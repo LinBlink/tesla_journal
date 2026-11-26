@@ -1,0 +1,142 @@
+name: tesla-journal
+services:
+  journal-db:
+    image: postgres:18-trixie
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: journal
+      POSTGRES_USER: journal_owner
+      POSTGRES_PASSWORD: ${JOURNAL_DB_PASSWORD}
+    volumes:
+      - journal-data:/var/lib/postgresql
+    networks: [journal]
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U journal_owner -d journal"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    shm_size: 128m
+    mem_limit: 768m
+    logging: &logs
+      driver: json-file
+      options: {max-size: 10m, max-file: '3'}
+  journal:
+    build: .
+    image: tesla-journal:independent
+    restart: unless-stopped
+    environment:
+      DATABASE_HOST: journal-db
+      DATABASE_NAME: journal
+      DATABASE_USER: journal_reader
+      DATABASE_PASS: ${JOURNAL_READER_PASSWORD}
+      DASHBOARD_PASSWORD: ${DASHBOARD_PASSWORD}
+      SESSION_SECRET: ${SESSION_SECRET}
+      TZ: Asia/Shanghai
+    ports: ["${JOURNAL_BIND_ADDRESS:-127.0.0.1}:3080:8080"]
+    networks: [journal]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    tmpfs: [/tmp:size=32m]
+    mem_limit: 256m
+    depends_on:
+      journal-db: {condition: service_healthy}
+    logging: *logs
+  collector:
+    image: tesla-journal:independent
+    command: [python, collector.py]
+    restart: unless-stopped
+    environment:
+      DATABASE_HOST: journal-db
+      DATABASE_NAME: journal
+      DATABASE_USER: journal_owner
+      DATABASE_PASS: ${JOURNAL_DB_PASSWORD}
+      TESLA_CLIENT_ID: ${TESLA_CLIENT_ID:-}
+      TESLA_CLIENT_SECRET: ${TESLA_CLIENT_SECRET}
+      TOKEN_KEY: ${TOKEN_KEY}
+      TZ: Asia/Shanghai
+    volumes: [collector-state:/state]
+    networks: [journal]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    tmpfs: [/tmp:size=32m]
+    mem_limit: 256m
+    depends_on:
+      journal-db: {condition: service_healthy}
+    logging: *logs
+  mosquitto:
+    image: eclipse-mosquitto:2
+    restart: unless-stopped
+    volumes:
+      - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - ./mosquitto/passwd:/mosquitto/config/passwd:ro
+      - mosquitto-data:/mosquitto/data
+    networks: [journal]
+    mem_limit: 96m
+    logging: *logs
+  telemetry:
+    image: tesla-journal:independent
+    command: [python, telemetry.py]
+    restart: unless-stopped
+    environment:
+      DATABASE_HOST: journal-db
+      DATABASE_NAME: journal
+      DATABASE_USER: journal_owner
+      DATABASE_PASS: ${JOURNAL_DB_PASSWORD}
+      MQTT_HOST: mosquitto
+      MQTT_PORT: '1883'
+      MQTT_USER: telemetry
+      MQTT_PASSWORD: ${MQTT_PASSWORD}
+      MQTT_TOPIC_BASE: telemetry
+      TZ: Asia/Shanghai
+    networks: [journal]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    tmpfs: [/tmp:size=32m]
+    mem_limit: 192m
+    depends_on:
+      journal-db: {condition: service_healthy}
+      mosquitto: {condition: service_started}
+    logging: *logs
+  assistant:
+    image: tesla-journal:independent
+    command: [python, assistant.py]
+    restart: unless-stopped
+    environment:
+      DATABASE_HOST: journal-db
+      DATABASE_NAME: journal
+      DATABASE_USER: journal_owner
+      DATABASE_PASS: ${JOURNAL_DB_PASSWORD}
+      OPEN_ROUTER_API_KEY: ${OPEN_ROUTER_API_KEY:-}
+      OPEN_ROUTER_BASE_URL_OPENAI: ${OPEN_ROUTER_BASE_URL_OPENAI:-https://openrouter.ai/api/v1}
+      OPEN_ROUTER_MODEL: ${OPEN_ROUTER_MODEL:-openrouter/free}
+      TZ: Asia/Shanghai
+    networks: [journal]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    tmpfs: [/tmp:size=32m]
+    mem_limit: 256m
+    depends_on:
+      journal-db: {condition: service_healthy}
+    logging: *logs
+  frpc:
+    build: ./frp
+    image: tesla-journal-frpc:local
+    restart: unless-stopped
+    volumes: ["./frp/frpc.toml:/etc/frp/frpc.toml:ro"]
+    networks: [journal]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    mem_limit: 64m
+    logging: *logs
+networks:
+  journal:
+    name: tesla-journal-network
+volumes:
+  journal-data:
+  collector-state:
+  mosquitto-data:

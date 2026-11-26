@@ -1,0 +1,53 @@
+name: tesla-journal
+services:
+  journal:
+    build: .
+    image: tesla-journal:local
+    restart: unless-stopped
+    environment:
+      DATABASE_HOST: database
+      DATABASE_NAME: teslamate
+      DATABASE_USER: teslamate_dashboard
+      DATABASE_PASS: ${DATABASE_PASS}
+      DASHBOARD_PASSWORD: ${DASHBOARD_PASSWORD}
+      SESSION_SECRET: ${SESSION_SECRET}
+      TZ: Asia/Shanghai
+    ports:
+      - "192.168.2.11:3080:8080"
+    networks:
+      - teslamate
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m
+    mem_limit: 256m
+    pids_limit: 100
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+  frpc:
+    build: ./frp
+    image: tesla-journal-frpc:local
+    restart: unless-stopped
+    volumes:
+      - ./frp/frpc.toml:/etc/frp/frpc.toml:ro
+    networks:
+      - teslamate
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    mem_limit: 64m
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"
+networks:
+  teslamate:
+    external: true
+    name: teslamate_default
