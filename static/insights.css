@@ -1,0 +1,78 @@
+.ji-report {
+  min-width:0;
+  font-variant-numeric:tabular-nums;
+  --ji-accent:#88b8f5;
+}
+.ji-report :is(.j-head,.j-head > div,h2) {min-width:0;overflow-wrap:anywhere}
+.ji-report .j-head {flex-wrap:wrap}
+.ji-controls,.ji-switch,.ji-date,.ji-total {display:flex;align-items:center;gap:7px}
+.ji-controls {justify-content:space-between;flex-wrap:wrap;gap:12px}
+.ji-date,.ji-switch {min-width:0;max-width:100%}
+.ji-switch {flex-wrap:wrap}
+.ji-date input {
+  color-scheme:dark;color:var(--j-ink);background:var(--j-soft);border:1px solid var(--j-line);
+  min-width:0;border-radius:9px;padding:7px 10px;line-height:20px;font-size:13px;
+}
+.ji-report button:disabled {opacity:.45;cursor:default}
+.ji-report button[hidden] {display:none}
+.ji-total {flex-wrap:wrap;gap:8px 22px;margin:20px 0 22px}
+.ji-total > strong {font-size:clamp(34px,5vw,52px);letter-spacing:-.04em;line-height:1.1}
+.ji-total small {font-size:.44em;color:var(--j-muted);letter-spacing:0}
+.ji-total b {font-size:14px;font-weight:550}
+.ji-total p,.ji-energy > p,.ji-method p {margin:5px 0 0;font-size:12px;color:var(--j-muted);line-height:1.65}
+.ji-method summary {cursor:pointer;font-size:14px;font-weight:600}
+.ji-method p {margin:12px 0 0}
+.ji-lines {display:grid;gap:8px;margin:16px 0}
+.ji-lines > div {display:flex;align-items:baseline;justify-content:space-between;gap:8px;font-size:13px}
+.ji-lines dt {color:var(--j-muted)}
+.ji-lines dd {margin:0;text-align:right;font-weight:600}
+.ji-meter {height:5px;margin:16px 0 4px;border-radius:5px;background:var(--j-soft);overflow:hidden}
+.ji-meter > div {height:100%;background:var(--ji-accent)}
+.ji-notes ul {list-style:none;margin:16px 0;padding:0;display:grid;gap:12px}
+.ji-notes li {display:grid;grid-template-columns:7px 1fr;gap:10px;font-size:14px;line-height:1.7}
+.ji-notes li::before {content:"";width:6px;height:6px;margin-top:.64em;border-radius:50%;background:var(--ji-accent)}
+.ji-ai {display:flex;align-items:center;flex-wrap:wrap;gap:10px;border-top:1px solid var(--j-line);padding-top:16px}
+.ji-ai > .j-muted {flex:1 1 130px;overflow-wrap:anywhere;font-size:12px}
+.ji-ai p {width:100%;margin:0;font-size:14px;line-height:1.75;white-space:pre-wrap;overflow-wrap:anywhere}
+.ji-ai p:empty {display:none}
+.ji-bars {margin:18px 4px 8px;display:flex;align-items:stretch}
+.ji-slots {display:none}
+.ji-bars button {
+  flex:1 1 0;display:grid;grid-template-rows:118px 28px;min-width:0;background:none;
+  border:none;padding:0 2px;position:relative;cursor:pointer;color:var(--j-muted);
+}
+.ji-bars button span {
+  display:flex;align-items:flex-end;justify-content:center;border-bottom:1px solid var(--j-line);
+  background:linear-gradient(transparent 49%,var(--j-soft) 49% 50%,transparent 50%);
+}
+.ji-bars button i {display:block;background:var(--ji-accent);width:100%;max-width:34px;border-radius:4px 4px 0 0}
+.ji-bars[data-metric="charge_kwh"] button i {background:var(--j-green)}
+.ji-bars button small {position:absolute;bottom:3px;left:50%;transform:translateX(-50%);font-size:11px}
+.ji-bars button:is(:hover,:focus-visible,[aria-pressed=true]) {color:var(--j-ink);background:var(--j-soft)}
+.ji-bars button[aria-pressed=true] span {border-bottom:2px solid var(--j-red)}
+.ji-bars button[aria-pressed=true] i {background:var(--j-red)}
+.ji-rows button {
+  background:none;color:inherit;font:inherit;cursor:pointer;width:100%;border:0;border-top:1px solid var(--j-line);
+  display:grid;grid-template-columns:1fr 1fr 12px;align-items:center;gap:8px;padding:13px 4px;
+}
+.ji-rows button:first-child {border-top:0}
+.ji-rows button:is(:hover,:focus-visible) {background:var(--j-soft)}
+.ji-rows button > span {display:grid;gap:5px;font-size:14px;text-align:left;overflow-wrap:anywhere}
+.ji-rows button > span + span {text-align:right}
+.ji-rows .j-muted {font-size:12px}
+.ji-rows i {color:var(--j-muted);font-style:normal;font-size:18px}
+.ji-more {width:100%;margin-top:8px}
+@media(max-width:580px) {
+  .ji-controls > div {width:100%}
+  .ji-date {gap:4px}
+  .ji-date input {flex:1 1 auto;padding:6px 4px}
+  .ji-date .j-btn {padding-inline:9px;flex:none}
+  .ji-report .ji-switch {gap:4px;width:100%}
+  .ji-switch .j-btn {padding-inline:5px;flex:1 1 auto;font-size:12px}
+  .ji-bars button {padding-inline:1px}
+  .ji-bars button small {font-size:10px}
+  .ji-report .ji-slots {display:block;width:100%;margin-bottom:8px;color:var(--j-ink);min-height:42px}
+  .ji-total {margin:14px 0}
+  .ji-rows button > span {font-size:13px}
+  .ji-rows .j-muted {font-size:11px}
+}

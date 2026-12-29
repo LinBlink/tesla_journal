@@ -22,7 +22,16 @@ from zoneinfo import ZoneInfo
 
 import psycopg
 from psycopg.rows import dict_row
+import journal_energy
+import journal_health
+import journal_insights
+import journal_life
+import journal_routes
+from comfort import comfort_report, utc
 from fleet_catalog import ENDPOINTS,CONDITIONAL_ENDPOINTS
+from fleet_store import MIN_RECORDED_DRIVE_KM
+from handheld_api import live_snapshot, route_points, static_route
+from dingdong_traffic import parked, parked_context, traffic
 
 ROOT = Path(__file__).parent
 LABELS = json.loads((ROOT / 'labels.json').read_text(encoding='utf-8'))
@@ -35,19 +44,59 @@ EN_ERRORS = {
     '请先登录':'Please sign in', '接口不存在':'Endpoint not found',
     '参数超出范围':'Parameter out of range', '开始日期需早于结束日期':'Start date must not be later than end date',
     '未知记录类型':'Unknown record type',
+    '控制密码不正确':'Incorrect control password',
+    '请先输入控制密码解锁':'Control password required',
+    '控制服务暂不可用，请稍后重试':'Control service is temporarily unavailable. Please try again later.',
 }
 ZONE = ZoneInfo('Asia/Shanghai')
 PASSWORD = os.environ['DASHBOARD_PASSWORD']
+CONTROL_PASSWORD = os.environ.get('CONTROL_PASSWORD', '794211')
 SESSION_SECRET = os.environ['SESSION_SECRET'].encode()
+CONTROL_SECRET = hashlib.sha256(SESSION_SECRET + b':control:' + CONTROL_PASSWORD.encode()).digest()
+COLLECTOR_CONTROL_URL = os.environ.get('COLLECTOR_CONTROL_URL', 'http://collector:8082').rstrip('/')
+HANDHELD_TOKEN_SHA256 = os.environ.get('HANDHELD_TOKEN_SHA256', '')
+VISIBLE_DRIVE_SQL = f'(d.end_date IS NOT NULL OR d.distance >= {MIN_RECORDED_DRIVE_KM})'
+DRIVE_RECORDS_FROM = '''drives d
+    LEFT JOIN addresses a ON a.id=d.start_address_id
+    LEFT JOIN addresses b ON b.id=d.end_address_id
+    LEFT JOIN geofences ga ON ga.id=d.start_geofence_id
+    LEFT JOIN geofences gb ON gb.id=d.end_geofence_id'''
+DRIVE_LOCATION_FIELDS = '''COALESCE(ga.name,a.display_name) AS start_location,
+    CASE WHEN d.end_date IS NOT NULL THEN COALESCE(gb.name,b.display_name) END AS end_location'''
 DATASETS = {
     'positions': ('positions p', 'p.*', 'p.date', 'p.car_id', 'p.date DESC,p.id DESC'),
-    'drives': ('drives d LEFT JOIN addresses a ON a.id=d.start_address_id LEFT JOIN addresses b ON b.id=d.end_address_id LEFT JOIN geofences ga ON ga.id=d.start_geofence_id LEFT JOIN geofences gb ON gb.id=d.end_geofence_id', 'd.*,COALESCE(ga.name,a.display_name) AS start_location,COALESCE(gb.name,b.display_name) AS end_location', 'd.start_date', 'd.car_id', 'd.start_date DESC,d.id DESC'),
+    'drives': (DRIVE_RECORDS_FROM, f'd.*,{DRIVE_LOCATION_FIELDS},{journal_energy.CHARGING_OVERLAP} AS charging_overlap', 'd.start_date', 'd.car_id', 'd.start_date DESC,d.id DESC'),
     'charging': ('charging_processes c LEFT JOIN addresses a ON a.id=c.address_id LEFT JOIN geofences g ON g.id=c.geofence_id', 'c.*,COALESCE(g.name,a.display_name) AS location', 'c.start_date', 'c.car_id', 'c.start_date DESC,c.id DESC'),
     'charges': ('charges q JOIN charging_processes c ON c.id=q.charging_process_id', 'q.*', 'q.date', 'c.car_id', 'q.date DESC,q.id DESC'),
     'states': ('states s', 's.*', 's.start_date', 's.car_id', 's.start_date DESC,s.id DESC'),
     'updates': ('updates u', 'u.*', 'u.start_date', 'u.car_id', 'u.start_date DESC,u.id DESC'),
     'geofences': ('geofences g', 'g.*', 'g.inserted_at', None, 'g.name,g.id'),
 }
+
+def attach_drive_scores(c, rows, car_id, *, with_reasons=False):
+    keys = [f"drive:{row['id']}" for row in rows
+            if row['end_date'] and (row['distance'] or 0) >= 5]
+    if not keys:
+        return
+    access = c.execute("""SELECT has_column_privilege(
+        current_user, to_regclass('public.ai_insights'),
+        (SELECT attnum FROM pg_attribute WHERE attrelid=to_regclass('public.ai_insights')
+         AND attname='data_signature' AND NOT attisdropped), 'SELECT') AS allowed""").fetchone()
+    if not access['allowed']:
+        return
+    scores = {row['scope_key']: row for row in c.execute('''
+        SELECT scope_key, drive_score, drive_deductions FROM ai_insights
+        WHERE car_id=%s AND scope_key=ANY(%s)
+          AND data_signature LIKE %s
+          AND (drive_score IS NULL OR drive_score=100 OR nullif(btrim(drive_deductions),'') IS NOT NULL)
+    ''', (car_id, keys, journal_insights.DRIVE_SCORE_PREFIX+'%'))}
+    for row in rows:
+        result = scores.get(f"drive:{row['id']}", {})
+        row['drive_score'] = result.get('drive_score')
+        row['drive_score_unavailable'] = bool(result) and row['drive_score'] is None
+        if with_reasons:
+            row['drive_deductions'] = result.get('drive_deductions')
+
 
 def encode(value):
     if isinstance(value, Decimal): return float(value)
@@ -91,6 +140,7 @@ def record_query(kind,q):
     if kind not in DATASETS: raise ValueError('未知记录类型')
     source,fields,column,car_column,order=DATASETS[kind]
     cond,params=where(q,column,car_column)
+    if kind=='drives':cond+=' AND '+VISIBLE_DRIVE_SQL
     if q.get('drive') and kind=='positions':cond+=' AND p.drive_id=%s';params.append(number(q,'drive',1))
     if q.get('session') and kind=='charges':cond+=' AND q.charging_process_id=%s';params.append(number(q,'session',1))
     sql=f'SELECT {fields} FROM {source} WHERE {cond} ORDER BY {order}'
@@ -101,24 +151,39 @@ def record_query(kind,q):
 
 ALERT_ZH={
     'ADSP_w053_audioSystemUnavailable':'音频系统不可用（喇叭或提示音可能无法正常工作）/ 若未恢复请预约服务',
+    'APP_w008_aebFault':'自动紧急制动（AEB）暂不可用 / 下次行驶时可能恢复',
     'APP_w009_aebFault':'自动紧急制动（AEB）暂不可用 / 下次行驶时可能恢复',
     'APP_w050_aeb_event':'自动紧急制动（AEB）已触发',
+    'APP_w073_issueEscalatedLDW':'请立即接管车辆 / 车辆正在偏离当前车道',
     'APP_w206_autosteerNotEnabled':'自动辅助转向未启用 / 请前往辅助驾驶设置开启',
     'APP_w207_autosteerUnavailable':'自动辅助转向暂时不可用',
     'APP_w210_camObstrcted':'自动辅助转向暂时不可用 / 前置摄像头视野受限',
     'APP_w216_driverOverriding':'驾驶员正在踩下加速踏板 / 车辆不会自动制动',
+    'APP_w218_takeOverImmediately':'请立即接管车辆',
+    'APP_w221_taccUnavailable':'主动巡航控制暂不可用',
     'APP_w222_accCameraBlind':'巡航控制不可用 / 前置摄像头视野受限',
     'APP_w224_accCameraCalibration':'巡航控制暂不可用 / 请继续行驶以完成摄像头校准',
     'APP_w262_apeCalibMode':'辅助驾驶功能暂不可用 / 下次行驶时可能恢复',
     'APP_w264_lssFault':'车道偏离防避功能暂不可用 / 下次行驶时可能恢复',
     'APP_w269_autopilotLimited':'辅助驾驶功能受限 / 下次行驶时可能恢复',
     'APP_w304_lssCamBlockedStatus':'摄像头被遮挡或受强光干扰 / 请清洁摄像头或等待恢复',
+    'BMS_a063_SW_ChargePort_Fault':'无法充电（充电口故障）/ 请拔下充电枪并重试',
+    'BMS_a167_SW_FC_Partial_Weld':'无法充电（接触器异常）/ 需关闭充电口盖后方可驾驶',
     'CP_a004_proximityRationality':'未识别到充电设备 / 请重试或更换其他充电设备',
+    'CP_a043_chargeCableFault':'充电线缆异常 / 请检查或更换充电设备',
+    'CP_a053_chargePortDoorOpen':'充电口盖处于开启状态',
     'CP_a054_cableNotSecured':'充电口锁止未扣紧 / 请将充电枪插到底或检查异物',
+    'CP_a066_proxLatchedIdlePilot':'充电枪已锁止但无导引信号 / 请确认充电桩已通电启动',
+    'CP_a131_evseCommTimeout':'与充电设备通信超时 / 请检查充电桩或重新插拔充电枪',
+    'CP_a164_latchRedisengageRequested':'解锁请求后仍检测到充电枪 / 如有需要请使用充电口手动应急拉绳解锁',
+    'DI_a138_speedLimitActive':'已触发限速模式',
+    'DI_a163_shiftMotorSpeed':'当前车速过高，无法切换至该挡位 / 请减速后再换挡',
     'DI_a164_brakeOverride':'同时踩下加速与制动踏板 / 电机动力已切断',
     'DI_a172_accelPressedInNP':'在 P 挡或 N 挡踩下加速踏板',
     'DI_a173_bothPedalsPressed':'同时踩下加速与制动踏板 / 电机动力已降低',
     'DI_a175_crsNotAvailable':'巡航控制不可用',
+    'DI_a176_cruiseUnavailable':'巡航控制当前不可用',
+    'DI_a183_holdReleaseRqrd':'车辆保持中 / 请踩下制动或加速踏板解除',
     'DI_a189_garageShiftWithPedal':'低速/泊车换挡提示（请踩制动踏板换挡）',
     'DI_a191_brakeShiftReq':'换挡时请踩下制动踏板',
     'DI_a222_vdcDisabled':'车身稳定控制系统已关闭 / 请谨慎驾驶',
@@ -129,17 +194,65 @@ ALERT_ZH={
     'GTW_w397_alreadyInDrive':'车辆已处于前进挡（D）',
     'RCM2_a002_airbagsUnArmed':'安全约束系统故障，需预约服务 / 安全气囊已禁用',
     'UI_a002_DoorOpen':'车门未关好',
+    'UI_a003_TrunkOpen':'后备箱或前备箱未关好',
+    'UI_a004_FrunkOpen':'前备箱未关好',
+    'UI_a005_HeadlightsOnDoorOpen':'车门开启时车灯仍处于点亮状态',
+    'UI_a006_ChargePortOpen':'充电口盖未关闭',
     'UI_a018_SlipStartOn':'脱困模式（Slip Start）已开启',
+    'UI_a108_DashcamUsbDriveGettingFull':'行车记录仪 U 盘即将写满 / 请删除文件或格式化存储盘',
+    'UI_a112_badUSBDevice':'USB 设备读写故障（I/O 错误）/ 请尝试拔出并重新插入 USB 设备',
     'UI_a161_ECallTemporarilyUnavailable':'紧急呼叫功能暂不可用 / 如持续出现请检查网络连接',
+    'UI_a266_DashcamRecentBufferDurationReduced':'行车记录仪最近片段缓存时长已缩减 / 请检查 U 盘读写速度或空间',
+    'VCFRONT_a004_adaptiveHeadlightsUnavailable':'自适应远光灯功能暂不可用 / 请使用方向盘远光灯按键手动控制',
+    'VCFRONT_a186_noDriveChgCableCon':'充电线缆已连接，无法挂挡行驶 / 请先拔下充电枪',
     'VCLEFT_a182_emergencyLatchRel':'使用了左侧车门应急机械拉手 / 可能损伤车窗饰条',
+    'VCLEFT_a551_interiorDoorRequestInhibited':'左侧车门内侧开门请求已抑制（儿童锁或安全锁定生效）',
     'VCRIGHT_a182_emergencyLatchRel':'使用了右侧车门应急机械拉手 / 可能损伤车窗饰条',
+    'VCRIGHT_a551_interiorDoorRequestInhibited':'右侧车门内侧开门请求已抑制（儿童锁或安全锁定生效）',
+    'VCSEC_a221_keyNotDetected':'未检测到车钥匙 / 请携带钥匙或手机靠近车辆',
+    'VCSEC_a228_tpmsLowPressure':'轮胎胎压偏低 / 请检查轮胎气压',
     'VCSEC_a260_prsntPhoneKeyDisconnected':'手机蓝牙钥匙连接已断开',
 }
+ALERT_SUBSYS_ZH={
+    'ADSP':'音频系统','APP':'辅助驾驶','BMS':'电池管理','CC':'车载充电机','CP':'充电接口',
+    'DI':'驱动系统','EPB':'电子驻车','EPBL':'左后驻车制动','EPBR':'右后驻车制动',
+    'ESP':'车身稳定系统','GTW':'网关系统','PCS':'功率转换系统','RCM':'安全约束系统',
+    'RCM2':'安全约束系统','THC':'热管理系统','THS':'热管理系统','TPMS':'胎压监测',
+    'UI':'中控提示','VCFRONT':'前车身控制','VCLEFT':'左车身控制','VCRIGHT':'右车身控制','VCSEC':'车身安防',
+}
+_ALERT_PHRASE_MAP=(
+    ('temporarily unavailable','暂时不可用'),('unavailable','不可用'),('unable to charge','无法充电'),
+    ('disconnect and retry','请断开后重试'),('reduced','已受限/降低'),('fault','异常故障'),
+    ('timeout','通信超时'),('blocked','被遮挡'),('blinded','受强光或遮挡影响'),
+    ('usb drive is getting full','U 盘即将写满'),('usb device malfunction','USB 设备故障'),
+    ('dashcam','行车记录仪'),('adaptive headlight','自适应大灯'),('high beam','远光灯'),
+    ('charge port door','充电口盖'),('charge port','充电口'),('charge handle','充电枪手柄'),
+    ('manual release cable','手动应急拉绳'),('headlights on','车灯处于开启状态'),
+    ('door open','车门未关闭'),('trunk open','行李厢未关闭'),('service required','需预约维修'),
+    ('take control immediately','请立即接管车辆'),('departing lane','正在偏离车道'),
+)
+def _fallback_alert_zh(name,raw_text):
+    parts=str(name or '').split('_')
+    sys_zh=ALERT_SUBSYS_ZH.get(parts[0].upper(),'车辆系统') if parts and parts[0] else '车辆系统'
+    if raw_text and raw_text!=name:
+        if any('\u4e00'<=ch<='\u9fff' for ch in raw_text):
+            return raw_text
+        segs=[]
+        for seg in str(raw_text).split('/'):
+            s=seg.strip()
+            low=s.lower()
+            translated=None
+            for en_k,zh_v in _ALERT_PHRASE_MAP:
+                if en_k in low:
+                    translated=zh_v;break
+            segs.append(translated or s)
+        return f'{sys_zh}提示：{" / ".join(segs)}'
+    slug=' '.join(parts[2:]) if len(parts)>2 else (parts[-1] if parts else name)
+    return f'{sys_zh}告警（{slug or name}）'
 def translate_alert(name,raw_text,lang='zh'):
     if lang=='en':return raw_text or name
     if name in ALERT_ZH:return ALERT_ZH[name]
-    if not raw_text or raw_text==name:return f'车辆告警提示（{name}）'
-    return raw_text
+    return _fallback_alert_zh(name,raw_text)
 
 def _parse_alert_dt(val):
     if not val:return None
@@ -236,10 +349,9 @@ def listening_events(c,car,start=None,end=None,drive_id=None):
         e_utc=end.replace(tzinfo=timezone.utc) if end.tzinfo is None else end
         clauses.append('COALESCE(source_time,received_at)<%s');params.append(e_utc)
     rows=c.execute(f"SELECT id,endpoint,COALESCE(source_time,received_at) AS at,payload FROM raw_responses WHERE {' AND '.join(clauses)} ORDER BY COALESCE(source_time,received_at) ASC,id ASC LIMIT 1200",params).fetchall()
-    drives_rows=c.execute('''SELECT d.id,d.start_date,d.end_date,d.custom_name,COALESCE(ga.name,a.display_name) AS start_location,COALESCE(gb.name,b.display_name) AS end_location
-        FROM drives d LEFT JOIN addresses a ON a.id=d.start_address_id LEFT JOIN addresses b ON b.id=d.end_address_id
-        LEFT JOIN geofences ga ON ga.id=d.start_geofence_id LEFT JOIN geofences gb ON gb.id=d.end_geofence_id
-        WHERE d.car_id=%s ORDER BY d.start_date DESC LIMIT 200''',(car,)).fetchall()
+    drives_rows=c.execute(f'''SELECT d.id,d.start_date,d.end_date,d.custom_name,{DRIVE_LOCATION_FIELDS}
+        FROM {DRIVE_RECORDS_FROM}
+        WHERE d.car_id=%s AND {VISIBLE_DRIVE_SQL} ORDER BY d.start_date DESC LIMIT 200''',(car,)).fetchall()
     events=[]
     for r in rows:
         p=r['payload'] if isinstance(r['payload'],dict) else {}
@@ -319,13 +431,21 @@ def listening_api(c,q):
 
 def drive_replay(c,q,lang='zh'):
     car=number(q,'car',1);did=number(q,'drive',1)
-    drive=c.execute('''SELECT d.*,COALESCE(ga.name,a.display_name) AS start_location,COALESCE(gb.name,b.display_name) AS end_location
-        FROM drives d LEFT JOIN addresses a ON a.id=d.start_address_id LEFT JOIN addresses b ON b.id=d.end_address_id
-        LEFT JOIN geofences ga ON ga.id=d.start_geofence_id LEFT JOIN geofences gb ON gb.id=d.end_geofence_id
-        WHERE d.id=%s AND d.car_id=%s''',(did,car)).fetchone()
+    drive=c.execute(f'''SELECT d.*,{DRIVE_LOCATION_FIELDS},{journal_energy.CHARGING_OVERLAP} AS charging_overlap
+        FROM {DRIVE_RECORDS_FROM}
+        WHERE d.id=%s AND d.car_id=%s AND {VISIBLE_DRIVE_SQL}''',(did,car)).fetchone()
     if not drive:raise ValueError('未找到该行程')
-    pts=c.execute('''SELECT id,date,latitude,longitude,speed,power,battery_level,rated_battery_range_km,odometer,outside_temp,inside_temp,elevation,tpms_pressure_fl,tpms_pressure_fr,tpms_pressure_rl,tpms_pressure_rr
-        FROM positions WHERE car_id=%s AND drive_id=%s ORDER BY date,id''',(car,did)).fetchall()
+    pts=c.execute('''SELECT p.id,p.date,
+        CASE WHEN p.date>=first_fix.date OR first_fix.date IS NULL THEN p.latitude END AS latitude,
+        CASE WHEN p.date>=first_fix.date OR first_fix.date IS NULL THEN p.longitude END AS longitude,
+        p.speed,p.power,p.battery_level,
+        p.rated_battery_range_km,p.odometer,p.outside_temp,p.inside_temp,p.elevation,
+        p.tpms_pressure_fl,p.tpms_pressure_fr,p.tpms_pressure_rl,p.tpms_pressure_rr,
+        (p.source IN ('fleet_api','teslamate_import') OR
+         jsonb_typeof(r.payload->'VehicleSpeed') IN ('number','string')) AS fresh_speed
+        FROM positions p LEFT JOIN raw_responses r ON r.id=p.raw_id AND r.car_id=p.car_id
+        LEFT JOIN positions first_fix ON first_fix.car_id=p.car_id AND first_fix.id=%s
+        WHERE p.car_id=%s AND p.drive_id=%s ORDER BY p.date,p.id''',(drive['start_position_id'],car,did)).fetchall()
     end_bound=drive['end_date'] or datetime.now(timezone.utc).replace(tzinfo=None)
     states=c.execute('''SELECT id,state,start_date,end_date FROM states
         WHERE car_id=%s AND start_date <= %s + interval '2 minutes'
@@ -336,7 +456,41 @@ def drive_replay(c,q,lang='zh'):
     alerts=[a for a in vehicle_alerts(c,car,lang) if a.get('time') and s_utc <= (a['time'].replace(tzinfo=timezone.utc) if a['time'].tzinfo is None else a['time']) <= e_utc]
     alerts.sort(key=lambda x:x['time'].timestamp())
     media_events=listening_events(c,car,start=s_utc,end=e_utc,drive_id=did)
-    return {'drive':drive,'points':pts,'total':len(pts),'states':states,'alerts':alerts,'media_events':media_events}
+    comfort=comfort_report(c,car,drive['start_date'],end_bound)
+    return {'drive':drive,'points':pts,'total':len(pts),'states':states,'alerts':alerts,'media_events':media_events,
+            'comfort':comfort,'energy':journal_energy.drive_energy(c,car,did)}
+
+
+def journal_view(c, q):
+    """Serve reports from the authenticated, read-only dashboard connection."""
+    car=number(q,'car',1)
+    view=q.get('view',[''])[0]
+    start,end=bounds(q)
+    if view in ('energy','parking','forecast'):
+        build={'energy':journal_energy.bill,'parking':journal_energy.parking,
+               'forecast':journal_energy.forecast}[view]
+        return build(c,car,start,end)
+    if view=='routes':
+        return journal_routes.report(c,car,start,end,attach_drive_scores)
+    if view in ('pulse','monitor','battery','tires','firmware'):
+        return journal_health.report(c,car,view,start,end)
+    if view in ('calendar','places','yearbook','stations'):
+        return journal_life.report(c,car,view,start,end,q,attach_drive_scores)
+    if view=='reports':
+        return journal_insights.report(c,car,view,start,end,q)
+    raise ValueError('未知记录类型')
+
+def comfort_api(c,q):
+    car=number(q,'car',1)
+    start,end=bounds(q)
+    now=datetime.now(timezone.utc)
+    end=min(utc(end),now) if end else now
+    if start is None:
+        first=c.execute('''SELECT min(received_at) AS at FROM raw_responses
+            WHERE car_id=%s AND endpoint IN ('fleet_telemetry','vehicle_data','vehicle_data_cached')''',
+            (car,)).fetchone()['at']
+        start=first or end
+    return comfort_report(c,car,min(utc(start),end),end,event_limit=120,with_context=True)
 
 def charge_replay(c,q):
     car=number(q,'car',1);sid=number(q,'session',1)
@@ -555,6 +709,104 @@ def battery_health(c,car):
         })
     return {'points':pts,'total':len(pts)}
 
+def driving_hours_window(period, today):
+    if period == 'day':
+        return today, today + timedelta(days=1)
+    if period == 'week':
+        first = today - timedelta(days=today.weekday())
+        return first, first + timedelta(days=7)
+    if period == 'month':
+        first = today.replace(day=1)
+        return first, (first + timedelta(days=32)).replace(day=1)
+    if period == 'year':
+        return today.replace(month=1, day=1), date(today.year + 1, 1, 1)
+    raise ValueError('参数格式不正确')
+
+
+def driving_hours_payload(period, start, end, now_local, trips):
+    bins = {}
+    day = start.date()
+    while day < end.date():
+        anchor = datetime.combine(day, datetime.min.time(), ZONE)
+        bins[day] = [0 if anchor + timedelta(hours=h) < now_local else None for h in range(24)]
+        day = (day + timedelta(days=32)).replace(day=1) if period == 'year' else day + timedelta(days=1)
+
+    lookback = start - timedelta(hours=4) if period == 'day' else start
+    merged = []
+    interrupted = False
+    for trip in trips:
+        first, last = (trip[k].replace(tzinfo=timezone.utc).astimezone(ZONE) for k in ('start_date', 'last_sample'))
+        first, last = max(lookback, first), min(last, now_local, end)
+        if first >= last:
+            continue
+        interrupted |= last > start and trip.get('end_reason') == 'observation_gap'
+        if merged and first <= merged[-1][1]:
+            merged[-1][1] = max(last, merged[-1][1])
+        else:
+            merged.append([first, last])
+
+    total = longest = streak = 0.0
+    previous_end = None
+    for first, last in merged:
+        seconds = (last - first).total_seconds()
+        if previous_end is None or first - previous_end >= timedelta(minutes=20):
+            streak = 0.0
+        streak += seconds
+        previous_end = last
+        if last <= start:
+            continue
+        longest = max(longest, streak)
+        cursor = max(first, start)
+        total += (last - cursor).total_seconds()
+        while cursor < last:
+            next_hour = cursor.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
+            stop = min(last, next_hour)
+            key = cursor.date()
+            if period == 'year':
+                key = key.replace(day=1)
+            bins[key][cursor.hour] += (stop - cursor).total_seconds()
+            cursor = stop
+
+    notice = None
+    if period == 'day':
+        if longest >= 4 * 3600:
+            notice = 'extended'
+        elif longest >= 2 * 3600:
+            notice = 'rest'
+        elif interrupted:
+            notice = 'incomplete'
+        elif not total:
+            notice = 'empty'
+        elif total < 15 * 60:
+            notice = 'light'
+        else:
+            notice = 'normal'
+    return {
+        'period': period, 'total_seconds': round(total), 'longest_seconds': round(longest), 'notice': notice,
+        'rows': [{'date': day.isoformat(), 'hours': [round(s) if s is not None else None for s in hours]}
+                 for day, hours in bins.items()],
+    }
+
+
+def driving_hours(c,q):
+    car = number(q, 'car', 1)
+    period = q.get('period', ['day'])[0]
+    now_local = datetime.now(ZONE)
+    first, last = driving_hours_window(period, now_local.date())
+    start, end = (datetime.combine(day, datetime.min.time(), ZONE) for day in (first, last))
+    lookback = start - timedelta(hours=4) if period == 'day' else start
+    start_utc, stop_utc = (ts.astimezone(timezone.utc).replace(tzinfo=None) for ts in (lookback, min(end, now_local)))
+    trips = c.execute(f'''
+        SELECT d.start_date, COALESCE(d.end_date, d.start_date + d.duration_min * interval '1 minute') AS last_sample,
+               d.end_reason
+        FROM drives d
+        WHERE d.car_id=%s AND d.start_date < %s AND {VISIBLE_DRIVE_SQL}
+          AND COALESCE(d.end_date, d.start_date + d.duration_min * interval '1 minute') > %s
+        ORDER BY d.start_date,d.id
+    ''', (car, stop_utc, start_utc)).fetchall()
+    return driving_hours_payload(period, start, end, now_local, trips)
+
+
 def driving_heatmap(c,q):
     cond,params=where(q,'date','car_id')
     rows=c.execute(f'''WITH numbered AS (
@@ -564,7 +816,7 @@ def driving_heatmap(c,q):
     dcond,dparams=where(q,'start_date','car_id')
     stats=c.execute(f'''SELECT count(*) AS drives_count,COALESCE(sum(distance),0) AS total_km,
         COALESCE(max(distance),0) AS max_trip_km,COALESCE(max(speed_max),0) AS max_speed,
-        COALESCE(sum(ascent),0) AS total_ascent FROM drives WHERE {dcond}''',dparams).fetchone()
+        COALESCE(sum(ascent),0) AS total_ascent FROM drives d WHERE {dcond} AND {VISIBLE_DRIVE_SQL}''',dparams).fetchone()
     elev=c.execute(f'SELECT max(elevation) AS max_elevation FROM positions WHERE {cond}',params).fetchone()
     return {'points':[[r['latitude'],r['longitude'],r['speed']] for r in rows],'total':len(rows),'milestones':{**(stats or {}),'max_elevation':(elev or {}).get('max_elevation')}}
 
@@ -575,12 +827,26 @@ def summary(c,q,lang='zh'):
     totals={}
     for kind,table,column in [('positions','positions','date'),('drives','drives','start_date'),('charging','charging_processes','start_date'),('states','states','start_date'),('updates','updates','start_date')]:
         cond,params=where(q,column,'car_id')
+        if kind=='drives':
+            table+=' d'
+            cond+=' AND '+VISIBLE_DRIVE_SQL
         totals[kind]=c.execute(f'SELECT count(*) AS count FROM {table} WHERE {cond}',params).fetchone()['count']
     cond,params=where(q,'start_date','car_id')
-    drive=c.execute(f'SELECT COALESCE(sum(distance),0) AS distance,COALESCE(sum(duration_min),0) AS duration_min,max(speed_max) AS max_speed FROM drives WHERE {cond}',params).fetchone()
+    usable=f'''d.end_date IS NOT NULL AND d.distance >= 1
+               AND d.start_rated_range_km > d.end_rated_range_km AND NOT {journal_energy.CHARGING_OVERLAP}'''
+    drive=c.execute(f'''
+        SELECT COALESCE(sum(distance),0) AS distance, COALESCE(sum(duration_min),0) AS duration_min,
+               max(speed_max) AS max_speed,
+               avg(100.0*d.distance/nullif(d.start_rated_range_km-d.end_rated_range_km,0))
+                  FILTER (WHERE {usable}) AS avg_rated_range_achievement,
+               100.0*sum(d.distance) FILTER (WHERE {usable})/
+                 nullif(sum(d.start_rated_range_km-d.end_rated_range_km) FILTER (WHERE {usable}),0)
+                 AS combined_rated_range_achievement
+        FROM drives d WHERE {cond} AND {VISIBLE_DRIVE_SQL}
+    ''',params).fetchone()
     charging=c.execute(f'SELECT COALESCE(sum(charge_energy_added),0) AS energy,sum(cost) AS cost,COALESCE(sum(duration_min),0) AS duration_min FROM charging_processes WHERE {cond}',params).fetchone()
     history=c.execute('SELECT min(date) AS first,max(date) AS latest,count(*) AS total FROM positions WHERE car_id=%s',(car,)).fetchone()
-    lifetime_drive=c.execute('SELECT count(*) AS drives_count,COALESCE(sum(distance),0) AS drive_distance,COALESCE(sum(duration_min),0) AS drive_duration_min FROM drives WHERE car_id=%s',(car,)).fetchone()
+    lifetime_drive=c.execute(f'SELECT count(*) AS drives_count,COALESCE(sum(distance),0) AS drive_distance,COALESCE(sum(duration_min),0) AS drive_duration_min FROM drives d WHERE car_id=%s AND {VISIBLE_DRIVE_SQL}',(car,)).fetchone()
     lifetime_charge=c.execute('SELECT count(*) AS charge_count,COALESCE(sum(charge_energy_added),0) AS charge_energy,sum(cost) AS charge_cost FROM charging_processes WHERE car_id=%s',(car,)).fetchone()
     lifetime_odo=c.execute('SELECT odometer FROM positions WHERE car_id=%s AND odometer IS NOT NULL ORDER BY date DESC,id DESC LIMIT 1',(car,)).fetchone()
     lifetime={**(lifetime_drive or {}),**(lifetime_charge or {}),'odometer':(lifetime_odo or {}).get('odometer')}
@@ -590,6 +856,77 @@ def summary(c,q,lang='zh'):
     trip_names=[r['custom_name'] for r in c.execute("SELECT custom_name FROM drives WHERE car_id=%s AND custom_name IS NOT NULL AND btrim(custom_name)<>'' GROUP BY custom_name ORDER BY max(id) DESC LIMIT 20",(car,)).fetchall()]
     return dict(latest=latest,state=state,telemetry=vehicle_telemetry(c,car),counts=totals,drive=drive,charging=charging,history=history,lifetime=lifetime,trip_names=trip_names,recent_drives=c.execute(recent_drives_sql+' LIMIT 4',dp).fetchall(),recent_charging=c.execute(recent_charge_sql+' LIMIT 4',cp).fetchall(),alerts=alerts,alerts_total=len(alerts),server_time=datetime.now(timezone.utc))
 
+def handheld_car(c):
+    return c.execute('''
+        SELECT id, model, marketing_name FROM cars ORDER BY display_priority NULLS LAST,id LIMIT 1
+    ''').fetchone()
+
+
+def handheld_trips(c, car_id, before=None):
+    boundary = ''
+    args = [car_id]
+    if before is not None:
+        boundary = 'AND (d.start_date,d.id) < (SELECT start_date,id FROM drives WHERE car_id=%s AND id=%s)'
+        args.extend((car_id, before))
+    drives = c.execute(f'''
+        SELECT id,start_date,end_date,distance,duration_min,
+               CASE WHEN end_date IS NOT NULL AND start_rated_range_km > end_rated_range_km
+                    THEN 100.0 * distance / (start_rated_range_km - end_rated_range_km)
+               END AS rated_achievement
+        FROM drives d WHERE car_id=%s AND {VISIBLE_DRIVE_SQL} {boundary}
+        ORDER BY start_date DESC,id DESC LIMIT 13
+    ''', args).fetchall()
+    more = len(drives) > 12
+    drives = drives[:12]
+    attach_drive_scores(c, drives, car_id, with_reasons=True)
+    fields = ('id', 'start_date', 'end_date', 'distance', 'duration_min',
+              'rated_achievement', 'drive_score', 'drive_deductions')
+    return {'drives': [{key: row.get(key) for key in fields} for row in drives], 'more_drives': more}
+
+
+def handheld_snapshot(c, period=None):
+    car = handheld_car(c)
+    snapshot = {'schema': 1, 'server_time': datetime.now(timezone.utc), 'vehicle': None,
+                'drives': [], 'todos': None, 'hours': None}
+    if not car:
+        return snapshot
+    car_id = car['id']
+    position = c.execute('''
+        SELECT date,battery_level,rated_battery_range_km,odometer
+        FROM positions WHERE car_id=%s AND battery_level IS NOT NULL
+        ORDER BY date DESC,id DESC LIMIT 1
+    ''', (car_id,)).fetchone() or {}
+    state = c.execute('''
+        SELECT state FROM states WHERE car_id=%s ORDER BY start_date DESC,id DESC LIMIT 1
+    ''', (car_id,)).fetchone() or {}
+    telemetry = vehicle_telemetry(c, car_id)
+    safety = telemetry['safety']
+    snapshot['vehicle'] = {
+        **position, **state,
+        'model': car['model'] or 'Tesla', 'trim': car['marketing_name'],
+        'gear': telemetry['gear'], 'charge_state': telemetry['charge_state'],
+        'charge_limit_soc': telemetry['charge_limit_soc'],
+        'pressure': {wheel: telemetry['tpms_' + wheel] for wheel in ('fl', 'fr', 'rl', 'rr')},
+        'pressure_reference': {'front': safety['tpms_rcp_front'], 'rear': safety['tpms_rcp_rear']},
+        'pressure_warning': safety['tpms_warn'],
+    }
+    snapshot.update(handheld_trips(c, car_id))
+    if period:
+        snapshot['hours'] = driving_hours(c, {'car': [str(car_id)], 'period': [period]})
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(f'http://assistant:8081/ai/todos?car={car_id}', timeout=4) as response:
+            result = json.load(response)
+        snapshot['todos'] = {
+            'paused': result['paused'],
+            'tasks': [{key: task[key] for key in ('task_key', 'observed_at', 'evidence', 'completed_at', 'completion')}
+                      for task in result['tasks']],
+        }
+    except (OSError, ValueError, TypeError, KeyError):
+        pass
+    return snapshot
+
+
 def series(c,q):
     cond,params=where(q,'date','car_id')
     did=number(q,'drive',1) if q.get('drive') else None
@@ -597,7 +934,16 @@ def series(c,q):
     rows=c.execute(f'''WITH numbered AS (
         SELECT id,date,drive_id,battery_level,rated_battery_range_km,odometer,outside_temp,inside_temp,speed,power,latitude,longitude,tpms_pressure_fl,tpms_pressure_fr,tpms_pressure_rl,tpms_pressure_rr,
         row_number() OVER(ORDER BY date,id) AS rn,count(*) OVER() AS n FROM positions WHERE {cond}
-        ) SELECT * FROM numbered WHERE mod(rn-1,GREATEST(1,ceil(n/1200.0)::bigint))=0 OR rn=n ORDER BY rn''',params).fetchall()
+        ) SELECT s.*,first_fix.date AS first_fix FROM numbered s
+        LEFT JOIN drives d ON d.id=s.drive_id AND d.car_id=%s
+        LEFT JOIN positions first_fix ON first_fix.id=d.start_position_id AND first_fix.car_id=d.car_id
+        WHERE mod(rn-1,GREATEST(1,ceil(n/1200.0)::bigint))=0 OR rn=n ORDER BY rn''',
+        [*params,number(q,'car',1)]).fetchall()
+    # Gear and power may arrive before the first valid fix after charging.
+    for p in rows:
+        first = p.pop('first_fix')
+        if first is not None and p['date'] < first:
+            p['latitude'] = p['longitude'] = None
     tpms_rows=c.execute(f'''WITH numbered AS (
         SELECT id,date,tpms_pressure_fl,tpms_pressure_fr,tpms_pressure_rl,tpms_pressure_rr,outside_temp,
         row_number() OVER(ORDER BY date,id) AS rn,count(*) OVER() AS n FROM positions
@@ -661,6 +1007,50 @@ class Handler(BaseHTTPRequestHandler):
             return int(expiry)>time.time() and hmac.compare_digest(signature,hmac.new(SESSION_SECRET,payload.encode(),hashlib.sha256).hexdigest())
         except (KeyError,ValueError):return False
 
+    def control_authenticated(self):
+        try:
+            cookies=SimpleCookie();cookies.load(self.headers.get('Cookie',''))
+            token=cookies['journal_control'].value
+            expiry,nonce,signature=token.split('.')
+            payload=expiry+'.'+nonce
+            return int(expiry)>time.time() and hmac.compare_digest(signature,hmac.new(CONTROL_SECRET,payload.encode(),hashlib.sha256).hexdigest())
+        except (KeyError,ValueError):return False
+
+    def handheld_authorized(self):
+        if not HANDHELD_TOKEN_SHA256:
+            self.respond({'error': 'Endpoint not found'}, 404)
+            return False
+        scheme, _, token = self.headers.get('Authorization', '').partition(' ')
+        if (scheme.lower() != 'bearer' or not token or
+                not hmac.compare_digest(hashlib.sha256(token.encode()).hexdigest(), HANDHELD_TOKEN_SHA256)):
+            self.respond({'error': 'Unauthorized'}, 401)
+            return False
+        return True
+
+    def dingdong_ai(self):
+        if not self.handheld_authorized():
+            return
+        with db() as c:
+            car = handheld_car(c)
+            if not car:
+                return self.respond({'error': 'no_vehicle'}, 404)
+            live = live_snapshot(c, car['id'], dingdong=True)
+        if not parked(live):
+            return self.respond({'error': 'park_required'}, 409)
+        request = urllib.request.Request(
+            'http://assistant:8081/ai/dingdong',
+            data=json.dumps(parked_context(live)).encode(),
+            headers={'Content-Type': 'application/json'},
+        )
+        try:
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            with opener.open(request, timeout=55) as response:
+                return self.respond(json.load(response))
+        except urllib.error.HTTPError as error:
+            return self.respond({'error': 'ai_busy' if error.code == 429 else 'ai_unavailable'}, error.code)
+        except (OSError, ValueError):
+            return self.respond({'error': 'ai_unavailable'}, 503)
+
     def send_headers(self,status,kind,length=None,extras=None):
         self.send_response(status)
         self.send_header('Content-Type',kind)
@@ -681,11 +1071,14 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(content)
 
     def proxy_ai(self, method='GET', raw_body=None):
-        target = 'http://assistant:8081/ai/' + self.path[len('/api/ai/'):]
+        if self.path.startswith('/api/ai/'):
+            target = 'http://assistant:8081/ai/' + self.path[len('/api/ai/'):]
+        else:
+            target = 'http://assistant:8081/' + self.path[len('/api/'):]
         req = urllib.request.Request(target, data=raw_body, headers={'Content-Type': 'application/json'}, method=method)
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         try:
-            with opener.open(req, timeout=55) as r:
+            with opener.open(req, timeout=65) as r:
                 body = r.read()
                 self.send_headers(r.status, 'application/json; charset=utf-8', len(body))
                 self.wfile.write(body)
@@ -696,19 +1089,76 @@ class Handler(BaseHTTPRequestHandler):
         except (urllib.error.URLError, TimeoutError, OSError):
             self.respond({'error': 'AI 助手服务暂不可用，请稍后重试'}, 503)
 
+    def fetch_collector_control(self, method='GET', suffix='/status', raw_body=None):
+        req = urllib.request.Request(COLLECTOR_CONTROL_URL + suffix, data=raw_body, headers={'Content-Type': 'application/json'}, method=method)
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        try:
+            with opener.open(req, timeout=75) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            raw = e.read()
+            try:
+                return e.code, json.loads(raw)
+            except (ValueError, UnicodeDecodeError):
+                return e.code, {'error': 'control_error'}
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+            return 503, {'ok': False, 'error': '控制服务暂不可用，请稍后重试'}
+
     def do_POST(self):
         path=urlsplit(self.path).path
-        if path not in ('/api/login','/api/logout','/api/ai/chat','/api/ai/chat/clear','/api/ai/insight','/api/ai/drive-name'):return self.respond({'error':'未找到接口'},404)
+        if path == '/api/handheld/dingdong':
+            try:
+                return self.dingdong_ai()
+            except (BrokenPipeError, ConnectionResetError):
+                return
+            except psycopg.Error:
+                return self.respond({'error': 'data_unavailable'}, 503)
+        if path not in ('/api/login','/api/logout','/api/ai/chat','/api/ai/chat/clear','/api/ai/insight','/api/ai/drive-name','/api/drive-name','/api/control/unlock','/api/control/lock','/api/control/command','/api/control/oauth-start','/api/control/oauth-exchange','/api/automation/design','/api/automation/resolve-place','/api/automation/dry-run','/api/automation/save','/api/automation/status','/api/automation/delete','/api/automation/run','/api/automation/notify-save','/api/automation/notify-test'):return self.respond({'error':'未找到接口'},404)
         # Only same-origin browser requests may change the local session.
         origin=self.headers.get('Origin')
         if origin and urlsplit(origin).netloc!=self.headers.get('Host'):return self.respond({'error':'请求来源不匹配'},403)
-        if path.startswith('/api/ai/'):
+        secure='; Secure' if self.headers.get('X-Forwarded-Proto')=='https' else ''
+        if path=='/api/control/unlock':
+            if not self.authenticated():return self.respond({'error':'请先登录'},401)
+            size=int(self.headers.get('Content-Length','0'))
+            if size<1 or size>4096:return self.respond({'error':'无效请求'},400)
+            try:data=json.loads(self.rfile.read(size))
+            except (ValueError,UnicodeDecodeError):return self.respond({'error':'无效请求'},400)
+            pwd=str(data.get('password','')) if isinstance(data,dict) else ''
+            if hmac.compare_digest(hashlib.sha256(pwd.encode()).digest(),hashlib.sha256(CONTROL_PASSWORD.encode()).digest()):
+                payload=f"{int(time.time()+1800)}.{secrets.token_urlsafe(16)}"
+                val=payload+'.'+hmac.new(CONTROL_SECRET,payload.encode(),hashlib.sha256).hexdigest()
+                return self.respond({'unlocked':True},extras={'Set-Cookie':'journal_control='+val+'; Path=/; HttpOnly; SameSite=Strict; Max-Age=1800'+secure})
+            time.sleep(.5)
+            return self.respond({'unlocked':False,'error':'控制密码不正确'},403)
+        if path=='/api/control/lock':
+            if not self.authenticated():return self.respond({'error':'请先登录'},401)
+            return self.respond({'unlocked':False},extras={'Set-Cookie':'journal_control=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0'+secure})
+        if path.startswith('/api/control/'):
+            if not self.authenticated():return self.respond({'error':'请先登录'},401)
+            if not self.control_authenticated():return self.respond({'unlocked':False,'error':'请先输入控制密码解锁'},403)
+            size=int(self.headers.get('Content-Length','0'))
+            if size<0 or size>65536:return self.respond({'error':'无效请求'},400)
+            body=self.rfile.read(size) if size else b'{}'
+            target_suffix={'/api/control/command':'/command','/api/control/oauth-start':'/oauth/start','/api/control/oauth-exchange':'/oauth/exchange'}[path]
+            code,res=self.fetch_collector_control('POST',target_suffix,body)
+            return self.respond(res,code)
+        if path.startswith('/api/automation/'):
+            if not self.authenticated():return self.respond({'error':'请先登录'},401)
+            if not self.control_authenticated():return self.respond({'unlocked':False,'error':'请先输入控制密码解锁'},403)
+            size=int(self.headers.get('Content-Length','0'))
+            if size<0 or size>65536:return self.respond({'error':'无效请求'},400)
+            body=self.rfile.read(size) if size else b'{}'
+            if path=='/api/automation/run':
+                code,res=self.fetch_collector_control('POST','/automation/run',body)
+                return self.respond(res,code)
+            return self.proxy_ai('POST',body)
+        if path.startswith('/api/ai/') or path=='/api/drive-name':
             if not self.authenticated():return self.respond({'error':'请先登录'},401)
             size=int(self.headers.get('Content-Length','0'))
             if size<0 or size>65536:return self.respond({'error':'无效请求'},400)
             body=self.rfile.read(size) if size else b'{}'
             return self.proxy_ai('POST', body)
-        secure='; Secure' if self.headers.get('X-Forwarded-Proto')=='https' else ''
         if path=='/api/logout':return self.respond({'ok':True},extras={'Set-Cookie':'journal_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0'+secure})
         size=int(self.headers.get('Content-Length','0'))
         if size<1 or size>4096:return self.respond({'error':'无效请求'},400)
@@ -737,6 +1187,12 @@ class Handler(BaseHTTPRequestHandler):
             files={
                 '/':'index.html','/index.html':'index.html','/en':'index.en.html',
                 '/app.js':'app.js','/app.en.js':'app.en.js','/language.js':'language.js',
+                '/journal.js':'journal.js','/journal.css':'journal.css',
+                '/energy.js':'energy.js','/energy.css':'energy.css',
+                '/health.js':'health.js','/health.css':'health.css',
+                '/life.js':'life.js','/life.css':'life.css',
+                '/climate.js':'climate.js','/climate.css':'climate.css',
+                '/insights.js':'insights.js','/insights.css':'insights.css',
                 '/leaflet.js':'leaflet.js','/leaflet.css':'leaflet.css',
                 '/model3-black.jpg':'model3-black.jpg','/model3-black.glb':'model3-black.glb','/model3-viewer.js':'model3-viewer.js',
                 '/vendor/three/three.module.min.js':'vendor/three/three.module.min.js',
@@ -758,7 +1214,56 @@ class Handler(BaseHTTPRequestHandler):
             extras={'Cache-Control':'public, max-age=604800'} if url.path.startswith('/vendor/') or url.path.endswith('.glb') else None
             self.send_headers(200,kind+('; charset=utf-8' if kind.startswith('text/') or kind in ('application/javascript',) else ''),len(body),extras);self.wfile.write(body);return
         if url.path=='/api/session':return self.respond({'authenticated':self.authenticated()})
+        if url.path in ('/api/handheld','/api/handheld/live','/api/handheld/trips','/api/handheld/route',
+                        '/api/handheld/dingdong'):
+            if not self.handheld_authorized():
+                return
+            period = q.get('period', [None])[0]
+            if period is not None and period not in ('day', 'week', 'month', 'year'):
+                return self.respond({'error':'参数格式不正确'},400)
+            with db() as c:
+                if url.path=='/api/handheld':
+                    return self.respond(handheld_snapshot(c, period))
+                car = handheld_car(c)
+                if not car:
+                    return self.respond({'error':'未找到车辆'},404)
+                car_id = car['id']
+                if url.path=='/api/handheld/live':
+                    return self.respond(live_snapshot(c, car_id))
+                if url.path=='/api/handheld/dingdong':
+                    live = live_snapshot(c, car_id, dingdong=True)
+                    result = traffic.current(live)
+                    can_ask = parked(live)
+                    live.pop('location')
+                    live.pop('gear_at')
+                    return self.respond({'schema': 1, 'vehicle': live, 'traffic': result, 'can_ask': can_ask})
+                if url.path=='/api/handheld/trips':
+                    return self.respond(handheld_trips(c, car_id, number(q,'before',0) if 'before' in q else None))
+                route = route_points(c, car_id, number(q,'drive',0), VISIBLE_DRIVE_SQL)
+            if route is None:
+                return self.respond({'error':'未找到该行程'},404)
+            return self.respond({**route, 'amap': static_route(route)})
         if not self.authenticated():return self.respond({'error':'请先登录'},401)
+        if url.path=='/api/control/status':
+            if not self.control_authenticated():
+                return self.respond({'unlocked':False})
+            car_id=number(q,'car',1)
+            code,ctrl=self.fetch_collector_control('GET',f'/status?car={car_id}')
+            with db() as c:
+                snap=vehicle_telemetry(c,car_id)
+                latest=c.execute('SELECT battery_level,rated_battery_range_km,inside_temp,outside_temp,latitude,longitude,speed,power,date FROM positions WHERE car_id=%s ORDER BY date DESC,id DESC LIMIT 1',(car_id,)).fetchone()
+                vstate=c.execute('SELECT state,start_date FROM states WHERE car_id=%s ORDER BY start_date DESC LIMIT 1',(car_id,)).fetchone()
+            return self.respond({**ctrl,'unlocked':True,'telemetry':snap,'latest':latest,'state':vstate},200 if code<500 else code)
+        if url.path=='/api/automation/list':
+            if not self.control_authenticated():
+                return self.respond({'unlocked':False})
+            req=urllib.request.Request('http://assistant:8081/automation/list'+('?'+url.query if url.query else ''),headers={'Content-Type':'application/json'})
+            opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            try:
+                with opener.open(req,timeout=15) as r:data=json.loads(r.read())
+                return self.respond({**data,'unlocked':True,'control_unlocked':True})
+            except (urllib.error.URLError,TimeoutError,OSError,ValueError):
+                return self.respond({'error':'AI 助手服务暂不可用，请稍后重试'},503)
         if url.path.startswith('/api/ai/'):return self.proxy_ai('GET')
         lang='en' if q.get('lang')==['en'] else 'zh'
         labels=EN_LABELS if lang=='en' else LABELS
@@ -775,17 +1280,22 @@ class Handler(BaseHTTPRequestHandler):
                             for row in rows:self.wfile.write((json.dumps(row,default=encode,ensure_ascii=False)+'\n').encode())
                 return
             if url.path=='/api/bootstrap':
-                cars=c.execute('SELECT id,name,model,marketing_name,trim_badging,right(vin,6) AS vin_suffix,exterior_color,wheel_type,efficiency FROM cars ORDER BY display_priority NULLS LAST,id').fetchall()
+                cars=c.execute("""SELECT id,name,model,marketing_name,trim_badging,right(vin,6) AS vin_suffix,
+                    exterior_color,wheel_type,efficiency,to_jsonb(cars)->>'journal_badge' AS journal_badge
+                    FROM cars ORDER BY display_priority NULLS LAST,id""").fetchall()
                 return self.respond({'cars':cars,'labels':labels,'timezone':'Asia/Shanghai'})
             if url.path=='/api/summary':return self.respond(summary(c,q,lang))
+            if url.path=='/api/lab':return self.respond(journal_view(c,q))
             if url.path=='/api/alerts':
                 alerts=vehicle_alerts(c,number(q,'car',1),lang)
                 return self.respond({'rows':alerts,'total':len(alerts)})
             if url.path=='/api/drive-replay':return self.respond(drive_replay(c,q,lang))
+            if url.path=='/api/comfort':return self.respond(comfort_api(c,q))
             if url.path=='/api/charge-replay':return self.respond(charge_replay(c,q))
             if url.path=='/api/listening':return self.respond(listening_api(c,q))
             if url.path=='/api/battery-health':return self.respond(battery_health(c,number(q,'car',1)))
             if url.path=='/api/heatmap':return self.respond(driving_heatmap(c,q))
+            if url.path=='/api/driving-hours':return self.respond(driving_hours(c,q))
             if url.path=='/api/series':return self.respond(series(c,q))
             if url.path=='/api/health':return self.respond({'ok':c.execute('SELECT 1 AS v').fetchone()['v']==1})
             if url.path in ('/api/records','/api/export'):
@@ -817,6 +1327,7 @@ class Handler(BaseHTTPRequestHandler):
                 page=number(q,'page',1,1,10000000);size=number(q,'size',25,1,100)
                 count=c.execute('SELECT count(*) AS n FROM ('+sql+') r',params).fetchone()['n']
                 rows=c.execute(sql+' LIMIT %s OFFSET %s',params+[size,(page-1)*size]).fetchall()
+                if kind=='drives':attach_drive_scores(c,rows,number(q,'car',1))
                 return self.respond({'rows':rows,'total':count,'page':page,'size':size})
             return self.respond({'error':'接口不存在'},404)
 

@@ -45,8 +45,10 @@ def find_or_create_address(c, lat, lon):
         '''SELECT id FROM addresses
            WHERE abs(latitude::double precision - %s) < 0.0004
              AND abs(longitude::double precision - %s) < 0.0004
-           ORDER BY id LIMIT 1''',
-        (lat_f, lon_f),
+           ORDER BY power(latitude::double precision - %s, 2)
+                  + power(longitude::double precision - %s, 2), id
+           LIMIT 1''',
+        (lat_f, lon_f, lat_f, lon_f),
     ).fetchone()
     if nearby:
         return nearby['id']
@@ -81,34 +83,38 @@ def find_or_create_address(c, lat, lon):
 
 
 def resolve_pending_addresses(c):
-    """Fill missing Chinese addresses on new drives and charging sessions."""
-    drives = c.execute(
-        '''SELECT d.id, d.start_address_id, d.end_address_id, d.start_position_id, d.end_position_id,
-                  sp.latitude AS slat, sp.longitude AS slon, ep.latitude AS elat, ep.longitude AS elon
+    """Resolve trip origins and finalized destinations from their own coordinates."""
+    endpoints = c.execute(
+        '''SELECT d.id, endpoint.side, endpoint.position_id, endpoint.address_id, p.latitude, p.longitude
            FROM drives d
-           LEFT JOIN positions sp ON sp.id = d.start_position_id
-           LEFT JOIN positions ep ON ep.id = d.end_position_id
-           WHERE (d.start_address_id IS NULL AND sp.latitude IS NOT NULL)
-              OR (d.end_address_id IS NULL AND d.end_date IS NOT NULL AND ep.latitude IS NOT NULL)
-           ORDER BY d.id DESC LIMIT 5'''
+           CROSS JOIN LATERAL (VALUES
+               ('start', d.start_position_id, d.start_address_id, TRUE),
+               ('end', d.end_position_id, d.end_address_id, d.end_date IS NOT NULL)
+           ) AS endpoint(side, position_id, address_id, ready)
+           JOIN positions p ON p.id = endpoint.position_id
+           LEFT JOIN addresses a ON a.id = endpoint.address_id
+           WHERE endpoint.ready AND p.latitude IS NOT NULL AND p.longitude IS NOT NULL
+             AND (endpoint.address_id IS NULL OR (
+                 d.source IN ('fleet_telemetry', 'fleet_api')
+                 AND (abs(p.latitude - a.latitude) > 0.001 OR abs(p.longitude - a.longitude) > 0.001)
+             ))
+           ORDER BY d.id DESC, endpoint.side DESC LIMIT 10'''
     ).fetchall()
-    for d in drives:
-        if d['start_address_id'] is None and d['slat'] is not None:
-            try:
-                aid = find_or_create_address(c, d['slat'], d['slon'])
-                if aid:
-                    c.execute('UPDATE drives SET start_address_id=%s WHERE id=%s', (aid, d['id']))
-                time.sleep(1.1)
-            except (urllib.error.URLError, TimeoutError, ValueError):
-                pass
-        if d['end_address_id'] is None and d['elat'] is not None:
-            try:
-                aid = find_or_create_address(c, d['elat'], d['elon'])
-                if aid:
-                    c.execute('UPDATE drives SET end_address_id=%s WHERE id=%s', (aid, d['id']))
-                time.sleep(1.1)
-            except (urllib.error.URLError, TimeoutError, ValueError):
-                pass
+    for endpoint in endpoints:
+        try:
+            aid = find_or_create_address(c, endpoint['latitude'], endpoint['longitude'])
+            if aid:
+                params = (aid, endpoint['id'], endpoint['position_id'], endpoint['address_id'])
+                if endpoint['side'] == 'start':
+                    c.execute('''UPDATE drives SET start_address_id=%s
+                        WHERE id=%s AND start_position_id=%s AND start_address_id IS NOT DISTINCT FROM %s''', params)
+                else:
+                    c.execute('''UPDATE drives SET end_address_id=%s
+                        WHERE id=%s AND end_position_id=%s AND end_date IS NOT NULL
+                          AND end_address_id IS NOT DISTINCT FROM %s''', params)
+            time.sleep(1.1)
+        except (urllib.error.URLError, TimeoutError, ValueError):
+            pass
 
     charges = c.execute(
         '''SELECT q.id, q.position_id, p.latitude, p.longitude

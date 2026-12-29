@@ -3,6 +3,7 @@ services:
   journal-db:
     image: postgres:18-trixie
     restart: unless-stopped
+    command: [postgres, -c, shared_buffers=128MB, -c, work_mem=4MB]
     environment:
       POSTGRES_DB: journal
       POSTGRES_USER: journal_owner
@@ -16,10 +17,23 @@ services:
       timeout: 5s
       retries: 10
     shm_size: 128m
-    mem_limit: 768m
+    mem_limit: 512m
     logging: &logs
       driver: json-file
       options: {max-size: 10m, max-file: '3'}
+  tesla-http-proxy:
+    image: tesla/vehicle-command:latest
+    restart: unless-stopped
+    command: ["-host", "0.0.0.0", "-port", "4443", "-cert", "/secrets/cert.pem", "-tls-key", "/secrets/tls-key.pem", "-key-file", "/secrets/private-key.pem", "-session-cache", "/tmp/tesla-cache.json"]
+    volumes:
+      - ./proxy-secrets:/secrets:ro
+    networks: [journal]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    tmpfs: [/tmp:size=8m, /home/nonroot:size=8m]
+    mem_limit: 64m
+    logging: *logs
   journal:
     build: .
     image: tesla-journal:independent
@@ -30,15 +44,19 @@ services:
       DATABASE_USER: journal_reader
       DATABASE_PASS: ${JOURNAL_READER_PASSWORD}
       DASHBOARD_PASSWORD: ${DASHBOARD_PASSWORD}
+      CONTROL_PASSWORD: ${CONTROL_PASSWORD:-794211}
+      COLLECTOR_CONTROL_URL: http://collector:8082
       SESSION_SECRET: ${SESSION_SECRET}
+      HANDHELD_TOKEN_SHA256: ${HANDHELD_TOKEN_SHA256:-}
+      AMAP_WEB_SERVICE_KEY: ${AMAP_WEB_SERVICE_KEY:-}
       TZ: Asia/Shanghai
-    ports: ["${JOURNAL_BIND_ADDRESS:-127.0.0.1}:3080:8080"]
+    ports: ["127.0.0.1:3080:8080"]
     networks: [journal]
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     read_only: true
     tmpfs: [/tmp:size=32m]
-    mem_limit: 256m
+    mem_limit: 192m
     depends_on:
       journal-db: {condition: service_healthy}
     logging: *logs
@@ -54,6 +72,9 @@ services:
       TESLA_CLIENT_ID: ${TESLA_CLIENT_ID:-}
       TESLA_CLIENT_SECRET: ${TESLA_CLIENT_SECRET}
       TOKEN_KEY: ${TOKEN_KEY}
+      CONTROL_PROXY_URL: https://tesla-http-proxy:4443
+      OAUTH_BRIDGE_URL: https://yjsws.cn/oauth/tesla/bridge
+      OAUTH_BRIDGE_SECRET: ${OAUTH_BRIDGE_SECRET:-}
       TZ: Asia/Shanghai
     volumes: [collector-state:/state]
     networks: [journal]
@@ -61,19 +82,20 @@ services:
     security_opt: [no-new-privileges:true]
     read_only: true
     tmpfs: [/tmp:size=32m]
-    mem_limit: 256m
+    mem_limit: 192m
     depends_on:
       journal-db: {condition: service_healthy}
     logging: *logs
   mosquitto:
     image: eclipse-mosquitto:2
     restart: unless-stopped
+    ports: ["127.0.0.1:1883:1883"]
     volumes:
       - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
       - ./mosquitto/passwd:/mosquitto/config/passwd:ro
       - mosquitto-data:/mosquitto/data
     networks: [journal]
-    mem_limit: 96m
+    mem_limit: 64m
     logging: *logs
   telemetry:
     image: tesla-journal:independent
@@ -95,7 +117,7 @@ services:
     security_opt: [no-new-privileges:true]
     read_only: true
     tmpfs: [/tmp:size=32m]
-    mem_limit: 192m
+    mem_limit: 128m
     depends_on:
       journal-db: {condition: service_healthy}
       mosquitto: {condition: service_started}
@@ -112,26 +134,19 @@ services:
       OPEN_ROUTER_API_KEY: ${OPEN_ROUTER_API_KEY:-}
       OPEN_ROUTER_BASE_URL_OPENAI: ${OPEN_ROUTER_BASE_URL_OPENAI:-https://openrouter.ai/api/v1}
       OPEN_ROUTER_MODEL: ${OPEN_ROUTER_MODEL:-openrouter/free}
+      DINGDONG_LLM_BASE_URL: ${DINGDONG_LLM_BASE_URL:-}
+      DINGDONG_LLM_MODEL: ${DINGDONG_LLM_MODEL:-}
+      DINGDONG_LLM_API_KEY: ${DINGDONG_LLM_API_KEY:-}
+      AMAP_WEB_SERVICE_KEY: ${AMAP_WEB_SERVICE_KEY:-}
       TZ: Asia/Shanghai
     networks: [journal]
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     read_only: true
     tmpfs: [/tmp:size=32m]
-    mem_limit: 256m
+    mem_limit: 192m
     depends_on:
       journal-db: {condition: service_healthy}
-    logging: *logs
-  frpc:
-    build: ./frp
-    image: tesla-journal-frpc:local
-    restart: unless-stopped
-    volumes: ["./frp/frpc.toml:/etc/frp/frpc.toml:ro"]
-    networks: [journal]
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
-    read_only: true
-    mem_limit: 64m
     logging: *logs
 networks:
   journal:

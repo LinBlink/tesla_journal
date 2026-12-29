@@ -7,6 +7,9 @@ from psycopg import sql
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+SESSION_GAP = timedelta(minutes=45)
+MIN_RECORDED_DRIVE_KM = 1
+
 def connect():
  c=psycopg.connect(host=os.environ.get('DATABASE_HOST','journal-db'),dbname=os.environ.get('DATABASE_NAME','journal'),user=os.environ['DATABASE_USER'],password=os.environ['DATABASE_PASS'],autocommit=True,row_factory=dict_row,connect_timeout=10)
  c.execute("SET TIME ZONE 'UTC'");return c
@@ -75,7 +78,48 @@ def transition(c,car_id,value,at):
  if not previous or previous['state']!=value:
   if previous and not previous['end_date']:update(c,'states',previous['id'],{'end_date':at.replace(tzinfo=None)})
   insert(c,'states',{'car_id':car_id,'state':value,'start_date':at.replace(tzinfo=None)})
-def ingest_snapshot(c,car_id,data,raw_id,cached=False,source=None):
+
+
+def finish_drive(c, car_id, drive_id, end_date, reason):
+    drive = c.execute('''
+        SELECT distance FROM drives
+        WHERE id=%s AND car_id=%s AND end_date IS NULL FOR UPDATE
+    ''', (drive_id, car_id)).fetchone()
+    if drive is None:
+        return
+    distance = drive['distance']
+    if distance is not None and round(distance, 6) < MIN_RECORDED_DRIVE_KM:
+        c.execute('UPDATE positions SET drive_id=NULL WHERE car_id=%s AND drive_id=%s', (car_id, drive_id))
+        c.execute('DELETE FROM drives WHERE id=%s AND car_id=%s', (drive_id, car_id))
+    else:
+        c.execute('UPDATE drives SET end_date=%s, end_reason=%s WHERE id=%s AND car_id=%s',
+                  (end_date, reason, drive_id, car_id))
+
+
+def close_offline_drives(c, at):
+    """Close abandoned drive records at the last live sample after confirmed unavailability."""
+    with c.transaction():
+        rows = c.execute("""
+            SELECT cv.car_id, cv.current_drive, cv.drive_last_time
+            FROM collector_vehicle cv
+            JOIN LATERAL (
+                SELECT state, start_date FROM states WHERE car_id=cv.car_id
+                ORDER BY start_date DESC, id DESC LIMIT 1
+            ) latest ON true
+            WHERE cv.current_drive IS NOT NULL AND cv.drive_last_time <= %s
+              AND latest.state IN ('offline', 'asleep')
+              AND latest.start_date > cv.drive_last_time AT TIME ZONE 'UTC'
+              AND latest.start_date <= %s AT TIME ZONE 'UTC'
+            FOR UPDATE OF cv SKIP LOCKED
+        """, (at - SESSION_GAP, at)).fetchall()
+        for row in rows:
+            finish_drive(c, row['car_id'], row['current_drive'],
+                         row['drive_last_time'].replace(tzinfo=None), 'observation_gap')
+            c.execute('UPDATE collector_vehicle SET current_drive=NULL WHERE car_id=%s', (row['car_id'],))
+
+
+def ingest_snapshot(c,car_id,data,raw_id,cached=False,source=None,*,drive_evidence=True,
+                    charge_evidence=True,fresh_odometer=True):
  """Never manufacture samples without vehicle timestamps or infer trips from cached data."""
  p,at=position_values(data)
  if at is None:return
@@ -88,24 +132,53 @@ def ingest_snapshot(c,car_id,data,raw_id,cached=False,source=None):
   pid=insert(c,'positions',p)
   if not cached:
    drive=data.get('drive_state') or {};charge=data.get('charge_state') or {}
-   driving=drive.get('shift_state') in ('D','R','N');charging=charge.get('charging_state')=='Charging'
+   charging=charge.get('charging_state')=='Charging'
+   plugged=charge.get('charging_state') in ('Starting','Charging')
+   driving=not plugged and drive.get('shift_state') in ('D','R','N')
    # A long observation gap must not merge two unrelated sessions.
-   for field,table,last in [('current_drive','drives','drive_last_time'),('current_charge','charging_processes','charge_last_time')]:
-    if state[field] and state[last] and at-state[last]>timedelta(minutes=45):
-     update(c,table,state[field],{'end_date':state[last].replace(tzinfo=None),'end_reason':'observation_gap'});state[field]=None
-   if driving and not state['current_drive']:
+   if state['current_drive'] and state['drive_last_time'] and at-state['drive_last_time']>SESSION_GAP:
+    finish_drive(c,car_id,state['current_drive'],state['drive_last_time'].replace(tzinfo=None),'observation_gap')
+    state['current_drive']=None
+   if state['current_charge'] and state['charge_last_time'] and at-state['charge_last_time']>SESSION_GAP:
+    update(c,'charging_processes',state['current_charge'],{'end_date':state['charge_last_time'].replace(tzinfo=None),'end_reason':'observation_gap'})
+    state['current_charge']=None
+   if state['current_charge'] and driving and drive_evidence:
+    end=(state['charge_last_time'] or at).replace(tzinfo=None)
+    update(c,'charging_processes',state['current_charge'],{'end_date':end,'end_reason':'drive_started'})
+    state['current_charge']=None
+   charging=charging and bool(state['current_charge'] or charge_evidence)
+   # A sparse MQTT snapshot may still carry the previous D/R gear when
+   # charging starts. Never attach a charging sample to a drive or open a
+   # new one based solely on that cached gear.
+   if plugged and state['current_drive']:
+    # A final parked odometer can arrive together with the plug event.
+    # Use only a fresh, plausible increment. Keep charge power and range out.
+    if (fresh_odometer and p['odometer'] is not None and drive.get('shift_state')=='P'
+        and state['drive_last_time'] and 0 < (at-state['drive_last_time']).total_seconds() <= 120):
+     seconds=(at-state['drive_last_time']).total_seconds()
+     c.execute('''UPDATE drives SET end_km=%s, distance=round((%s-start_km)::numeric,6)
+          WHERE id=%s AND car_id=%s AND start_km IS NOT NULL AND end_km IS NOT NULL
+          AND %s >= start_km AND %s-end_km BETWEEN 0 AND %s''',
+          (p['odometer'],p['odometer'],state['current_drive'],car_id,p['odometer'],p['odometer'],
+           min(.35,.02+seconds*.05)))
+    finish_drive(c, car_id, state['current_drive'],
+                 (state['drive_last_time'] or at).replace(tzinfo=None), 'plugged_in')
+    state['current_drive']=None
+   if driving and not state['current_drive'] and drive_evidence:
     state['current_drive']=insert(c,'drives',{'car_id':car_id,'start_date':p['date'],'start_position_id':pid,'start_km':p['odometer'],'start_rated_range_km':p['rated_battery_range_km'],'source':tag})
    if state['current_drive']:
     trip=c.execute('SELECT * FROM drives WHERE id=%s',(state['current_drive'],)).fetchone()
     v={'end_position_id':pid,'end_km':p['odometer'],'duration_min':max(0,(p['date']-trip['start_date']).total_seconds()/60),'end_rated_range_km':p['rated_battery_range_km']}
-    if p['odometer'] is not None and trip['start_km'] is not None:v['distance']=max(0,p['odometer']-trip['start_km'])
+    if p['odometer'] is not None and trip['start_km'] is not None:v['distance']=round(max(0,p['odometer']-trip['start_km']),6)
     for k,fn in [('speed_max',max),('power_max',max),('power_min',min)]:
      sample=p['speed'] if k=='speed_max' else p['power'];old=trip[k]
-     if sample is not None:v[k]=fn(old,sample) if old is not None else sample
-    if drive.get('shift_state') in ('P',None) and 'shift_state' in drive:v.update(end_date=p['date'],end_reason='parked');state['drive_last_time']=at
+     if sample is None or (k=='power_max' and sample<=0) or (k=='power_min' and sample>=0):continue
+     v[k]=fn(old,sample) if old is not None else sample
     update(c,'drives',trip['id'],v);update(c,'positions',pid,{'drive_id':trip['id']})
     state['drive_last_time']=at
-    if 'end_date' in v:state['current_drive']=None
+    if drive.get('shift_state') in ('P',None) and 'shift_state' in drive:
+     finish_drive(c,car_id,trip['id'],p['date'],'parked')
+     state['current_drive']=None
    if charging and not state['current_charge']:
     state['current_charge']=insert(c,'charging_processes',{'car_id':car_id,'start_date':p['date'],'position_id':pid,'start_battery_level':p['battery_level'],'start_rated_range_km':p['rated_battery_range_km'],'source':tag})
    if state['current_charge']:
@@ -117,7 +190,7 @@ def ingest_snapshot(c,car_id,data,raw_id,cached=False,source=None):
     cp.update(date=p['date'],charging_process_id=session['id'],outside_temp=p['outside_temp'],rated_battery_range_km=p['rated_battery_range_km'],ideal_battery_range_km=p['ideal_battery_range_km'],raw_id=raw_id,source=tag);insert(c,'charges',cp)
     state['charge_last_time']=at
     if 'end_date' in v:state['current_charge']=None
-   transition(c,car_id,'driving' if driving else 'charging' if charging else data.get('state','online'),at)
+   transition(c,car_id,'charging' if charging else 'driving' if state['current_drive'] else data.get('state','online'),at)
   version=(data.get('vehicle_state') or {}).get('car_version')
   last=c.execute('SELECT version FROM updates WHERE car_id=%s ORDER BY start_date DESC,id DESC LIMIT 1',(car_id,)).fetchone()
   if version and (not last or version!=last['version']):insert(c,'updates',{'car_id':car_id,'version':version,'start_date':p['date'],'end_date':p['date']})

@@ -1,6 +1,8 @@
 """Fleet Telemetry MQTT consumer for independent vehicle data ingestion."""
 import json
+import math
 import os
+import sys
 import threading
 import time
 from datetime import datetime, timezone
@@ -19,6 +21,7 @@ SHIFT_MAP = {
     'N': 'N',
     'D': 'D',
 }
+PACK_SIGNAL_MAX_AGE = {'PackCurrent': 15, 'PackVoltage': 120}
 
 CHARGE_MAP = {
     'DetailedChargeStateCharging': 'Charging',
@@ -40,7 +43,8 @@ def _to_float(val):
     if val is None or isinstance(val, bool):
         return None
     try:
-        return float(val)
+        value = float(val)
+        return value if math.isfinite(value) else None
     except (TypeError, ValueError):
         return None
 
@@ -48,6 +52,46 @@ def _to_float(val):
 def _to_int(val):
     f = _to_float(val)
     return int(round(f)) if f is not None else None
+
+
+def recent_pack_signals(signals, fields, at):
+    for name in PACK_SIGNAL_MAX_AGE:
+        if name in fields:
+            signals[name] = (fields[name], at)
+    return {
+        name: value for name, (value, measured_at) in signals.items()
+        if 0 <= (at - measured_at).total_seconds() <= PACK_SIGNAL_MAX_AGE[name]
+    }
+
+
+def pack_drive_power(fields):
+    voltage = _to_float(fields.get('PackVoltage'))
+    current = _to_float(fields.get('PackCurrent'))
+    if voltage is None or voltage <= 0 or current is None:
+        return None
+    # This Fleet Telemetry stream reports discharge current as negative.
+    return round(-voltage * current / 1000)
+
+
+def merge_activity(ctx, fields):
+    """Return evidence in this frame, separately from the merged MQTT state."""
+    ctx.update(fields)
+    fresh_charge = CHARGE_MAP.get(str(fields.get('DetailedChargeState') or fields.get('ChargeState')))
+    if fresh_charge and 'DetailedChargeState' not in fields:
+        ctx.pop('DetailedChargeState', None)
+    fresh_gear = SHIFT_MAP.get(str(fields.get('Gear')))
+    gear = SHIFT_MAP.get(str(ctx.get('Gear')))
+    mph = _to_float(fields.get('VehicleSpeed')) or 0
+    fresh_drive = fresh_gear in ('D', 'R', 'N') or mph > 0
+    active_power = any((_to_float(fields.get(name)) or 0) > 0
+                       for name in ('ACChargingPower','DCChargingPower','ChargerActualCurrent'))
+    # A missing unplug event must not hide the next trip. A held speed or
+    # held gear on its own cannot overrule a real charging signal.
+    if (gear in ('D','R') and (mph > 3 or (fresh_gear and mph > 0))
+            and not fresh_charge and not active_power):
+        ctx.pop('DetailedChargeState', None)
+        ctx.pop('ChargeState', None)
+    return fresh_drive, fresh_charge == 'Charging' or active_power
 
 
 def telemetry_to_snapshot(fields, ts_ms):
@@ -64,14 +108,7 @@ def telemetry_to_snapshot(fields, ts_ms):
     if soc is None:
         soc = _to_float(fields.get('BatteryLevel'))
 
-    power = _to_float(fields.get('DCChargingPower'))
-    if power is None:
-        power = _to_float(fields.get('ACChargingPower'))
-    if power is None:
-        pv = _to_float(fields.get('PackVoltage'))
-        pc = _to_float(fields.get('PackCurrent'))
-        if pv is not None and pc is not None:
-            power = round(pv * pc / 1000.0, 3)
+    power = pack_drive_power(fields) if shift in ('D', 'R', 'N') and charging_state != 'Charging' else None
 
     energy_added = _to_float(fields.get('DCChargingEnergyIn'))
     if energy_added is None:
@@ -85,7 +122,7 @@ def telemetry_to_snapshot(fields, ts_ms):
     if speed is not None:
         drive_state['speed'] = speed
     if power is not None:
-        drive_state['power'] = round(power)
+        drive_state['power'] = power
     if shift is not None:
         drive_state['shift_state'] = shift
 
@@ -151,6 +188,7 @@ class TelemetryIngestor:
         self.lock = threading.Lock()
         self.pending = {}
         self.latest = {}
+        self.pack_signals = {}
         self.cars = {}
         self.signals_since_beat = 0
 
@@ -211,9 +249,16 @@ class TelemetryIngestor:
                 rid = archive(c, car_id, 'fleet_telemetry', fields, 200, source='fleet_telemetry', source_time=ts)
                 if car_id:
                     ctx = self.latest.setdefault(vin, {})
-                    ctx.update(fields)
+                    fresh_drive, fresh_charge = merge_activity(ctx, fields)
+                    for name in PACK_SIGNAL_MAX_AGE:
+                        ctx.pop(name, None)
+                    ctx.update(recent_pack_signals(self.pack_signals.setdefault(vin, {}), fields, ts))
                     snap = telemetry_to_snapshot(ctx, int(ts.timestamp() * 1000))
-                    ingest_snapshot(c, car_id, snap, rid, cached=False, source='fleet_telemetry')
+                    # A charge or a gap can leave a stale drive gear in the
+                    # merged context. Require a new shift or movement to start.
+                    ingest_snapshot(c, car_id, snap, rid, cached=False,
+                                    source='fleet_telemetry', drive_evidence=fresh_drive,
+                                    charge_evidence=fresh_charge, fresh_odometer='Odometer' in fields)
                 c.execute(
                     "INSERT INTO api_usage(endpoint, car_id, status, category) VALUES('fleet_telemetry', %s, 200, 'telemetry_signal')",
                     (car_id,),
@@ -293,5 +338,49 @@ def main():
             time.sleep(10)
 
 
+def backfill_drive_power(c):
+    signals = {}
+    updates = []
+    affected = set()
+    with c.transaction():
+        rows = c.execute('''
+            SELECT r.car_id, r.source_time, r.payload, p.id AS position_id,
+                   p.drive_id, p.speed, p.power, d.end_date
+            FROM raw_responses r
+            LEFT JOIN positions p ON p.raw_id=r.id AND p.source='fleet_telemetry'
+            LEFT JOIN drives d ON d.id=p.drive_id
+            WHERE r.endpoint='fleet_telemetry' AND r.source_time IS NOT NULL
+              AND (r.payload ?| ARRAY['PackCurrent','PackVoltage']
+                   OR (d.end_date IS NOT NULL AND (p.power IS NULL OR p.power=0)))
+            ORDER BY r.car_id,r.source_time,r.id
+        ''')
+        for row in rows:
+            pack = recent_pack_signals(signals.setdefault(row['car_id'], {}), row['payload'], row['source_time'])
+            if row['end_date'] is None or row['power'] not in (None, 0):
+                continue
+            power = pack_drive_power(pack) if (row['speed'] or 0) > 0 else None
+            if power != row['power']:
+                updates.append((power, row['position_id']))
+                affected.add(row['drive_id'])
+        if updates:
+            with c.cursor() as cursor:
+                cursor.executemany('UPDATE positions SET power=%s WHERE id=%s AND (power IS NULL OR power=0)', updates)
+            c.execute('''
+                UPDATE drives d SET power_max=s.power_max, power_min=s.power_min
+                FROM (
+                    SELECT drive_id, max(power) FILTER (WHERE power>0) AS power_max,
+                           min(power) FILTER (WHERE power<0) AS power_min
+                    FROM positions WHERE drive_id=ANY(%s) GROUP BY drive_id
+                ) s
+                WHERE d.id=s.drive_id AND d.end_date IS NOT NULL
+            ''', (list(affected),))
+    return len(updates), len(affected)
+
+
 if __name__ == '__main__':
-    main()
+    if sys.argv[1:] == ['--backfill-drive-power']:
+        with connect() as c:
+            samples, drives = backfill_drive_power(c)
+            print(f'Recomputed {samples} telemetry power samples across {drives} drives.')
+    else:
+        main()

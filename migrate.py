@@ -55,6 +55,8 @@ def main():
   for table,field in [('positions','date'),('drives','start_date'),('charging_processes','start_date'),('states','start_date'),('updates','start_date')]:
    dest.execute(sql.SQL('CREATE INDEX {} ON {} (car_id,{} DESC,id DESC)').format(sql.Identifier(table+'_car_date'),sql.Identifier(table),sql.Identifier(field)))
   dest.execute('CREATE INDEX charge_session_date ON charges(charging_process_id,date DESC)')
+  dest.execute('CREATE INDEX journal_drive_samples ON positions(car_id,drive_id,date,id) WHERE drive_id IS NOT NULL')
+  dest.execute('ALTER TABLE cars ADD COLUMN IF NOT EXISTS journal_badge varchar(24)')
   dest.execute("INSERT INTO migration_log(name,counts) VALUES('teslamate_history_v1',%s)",(Jsonb(counts),))
   # This login can only read business data; tokens live in a separate encrypted volume.
   dest.execute(sql.SQL('CREATE ROLE journal_reader LOGIN PASSWORD {}').format(sql.Literal(cfg['reader_password'])))

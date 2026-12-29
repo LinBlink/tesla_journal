@@ -1,0 +1,191 @@
+/* Scoped styling for the longitudinal charts and service pulse. */
+.jh, .jh-pulse {
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+  --jh-blue: #81b7fc;
+}
+.jh .j-head, .jh .j-grid > *, .jh .j-panel, .jh .j-metrics > * {min-width:0}
+.jh .j-head {flex-wrap:wrap}
+.jh .j-head > div:first-child {flex:1 1 240px}
+.jh .jh-note {margin:14px 0 0;font-size:12px;line-height:1.75}
+.jh .jh-days th:first-child, .jh .jh-days td:first-child {
+  position:sticky;
+  left:0;
+  z-index:1;
+  background:var(--j-card);
+  box-shadow:1px 0 var(--j-line);
+}
+.jh-detail {margin-top:14px;border-top:1px solid var(--j-line)}
+.jh-detail summary {
+  display:list-item;
+  padding:16px 0 2px;
+  width:fit-content;
+  font-size:13px;
+  line-height:1.55;
+  color:var(--j-muted);
+  cursor:pointer;
+}
+.jh-detail summary:hover, .jh-detail[open] summary {color:var(--j-ink)}
+.jh-detail .j-scroll {margin-top:12px;max-height:440px}
+.jh .j-table td, .jh .j-table th {white-space:nowrap}
+.jh .j-scroll {max-width:100%}
+.jh-switch {display:flex;gap:5px;flex-wrap:wrap;min-width:0}
+.jh-match {
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:16px;
+  padding:16px 20px;
+  border-radius:12px;
+  background:var(--j-soft);
+}
+.jh-match > div {display:flex;flex-direction:column;gap:6px;font-size:13px}
+.jh-match b, .jh-readout strong {font-weight:550;color:var(--j-ink)}
+.jh-match strong {font-size:24px;font-weight:540;letter-spacing:-.03em}
+.jh-match .jh-note {margin:0}
+.jh-readout {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:7px 18px;
+  margin:18px 0 20px;
+  color:var(--j-muted);
+  font-size:12px;
+  min-height:22px;
+}
+.jh-readout b {font-weight:500;color:var(--j-ink)}
+.jh-readout span {display:inline-flex;align-items:center;gap:6px}
+.jh-readout i, .jh-band-list i, .jh-pulse i, .jh-check i {
+  display:inline-block;
+  width:8px;
+  height:8px;
+  border-radius:50%;
+  flex-shrink:0;
+}
+.jh-chart {
+  position:relative;
+  margin:0 8px 0 50px;
+  height:clamp(164px,19vw,244px);
+  touch-action:pan-y;
+  user-select:none;
+  cursor:crosshair;
+}
+.jh-chart svg {display:block;position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.jh-chart:focus-visible {outline:2px solid var(--j-blue);outline-offset:6px}
+.jh-chart svg, .jh-chart i, .jh-guide, .jh-cursor {pointer-events:none}
+.jh-guide {position:absolute;width:100%;height:1px;background:var(--j-line)}
+.jh-guide span {
+  position:absolute;
+  right:calc(100% + 10px);
+  transform:translateY(-50%);
+  font-size:11px;
+  color:var(--j-muted);
+  white-space:nowrap;
+}
+.jh-mark {
+  position:absolute;
+  width:5px;
+  height:5px;
+  border-radius:50%;
+  transform:translate(-50%,-50%);
+}
+.jh-axis {display:flex;justify-content:space-between;margin:14px 8px 0 50px;font-size:11px;color:var(--j-muted)}
+.jh-cursor {position:absolute;inset:0 auto 0 0;border-left:1px dashed var(--j-muted);opacity:.75}
+.jh-band {display:flex;overflow:hidden;border-radius:8px;height:11px;margin:20px 0}
+.jh-band-list {display:grid;gap:10px}
+.jh-band-list div {
+  display:grid;
+  align-items:center;
+  gap:8px;
+  grid-template-columns:minmax(0,1fr) auto 44px;
+  color:var(--j-muted);
+  font-size:13px;
+}
+.jh-band-list div > :last-child {text-align:right}
+.jh-band-list b {font-weight:500;color:var(--j-ink)}
+.jh-band-list i {margin-right:4px}
+.jh-versions {max-width:100%}
+.jh-version {display:flex;flex-wrap:wrap;align-items:baseline;gap:8px 16px;margin:12px 0}
+.jh-version b {font-size:22px;font-weight:550;overflow-wrap:anywhere}
+.jh-version span {font-size:13px;color:var(--j-muted)}
+.jh-checks {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.jh-check {
+  display:grid;
+  gap:10px;
+  grid-template-rows:auto 1fr auto;
+  padding:18px;
+  background:var(--j-soft);
+  line-height:1.55;
+  border-radius:12px;
+}
+.jh-check b {font-size:14px;font-weight:550}
+.jh-check span {display:flex;align-items:baseline;gap:8px;font-size:13px}
+.jh-check small {font-size:12px;color:var(--j-muted)}
+.jh-check i, .jh-pulse i {background:currentColor}
+.jh-pulse {
+  display:flex;
+  flex-wrap:wrap;
+  gap:8px 20px;
+  align-items:center;
+  padding:16px 20px;
+  border:1px solid var(--j-line);
+  border-radius:14px;
+  color:var(--j-muted);
+  background:var(--j-card);
+  font-size:13px;
+  line-height:1.55;
+  text-decoration:none;
+}
+.jh-pulse:hover {border-color:var(--j-muted)}
+.jh-pulse strong {display:inline-flex;align-items:center;gap:9px;font-weight:550}
+.jh-pulse b {margin-left:auto;color:var(--j-ink);font-weight:500}
+.jh-text-link {margin-left:6px;color:#81b7fc}
+@media(max-width:910px) {
+  .jh-checks {grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:700px) {
+  .jh-match {grid-template-columns:1fr;padding:14px}
+  .jh-match > div + div {border-top:1px solid var(--j-line);padding-top:12px}
+  .jh-switch {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%}
+  .jh-switch .j-btn {white-space:normal;min-height:40px}
+  .jh-readout {font-size:12px;gap:6px 14px}
+  .jh-readout b {flex-basis:100%}
+  .jh-readout span {gap:4px}
+  .jh-check {padding:13px;gap:7px}
+  .jh-pulse {display:grid;grid-template-columns:1fr auto;gap:6px;padding:14px 16px;font-size:12px}
+  .jh-pulse span {grid-column:1 / -1}
+  .jh-pulse b {grid-column:2;grid-row:1}
+  .jh .j-stat strong {overflow-wrap:anywhere}
+  .jh .j-table td, .jh .j-table th {padding:12px}
+  .jh .jh-cards, .jh .jh-cards tbody {display:block;width:100%}
+  .jh .jh-cards thead {position:absolute;clip-path:inset(50%);overflow:hidden;width:1px;height:1px}
+  .jh .jh-cards tr {
+    display:grid;
+    grid-template-columns:repeat(2,minmax(0,1fr));
+    gap:12px;
+    border-bottom:1px solid var(--j-line);
+    padding:14px 0;
+  }
+  .jh .jh-cards tr:first-child {padding-top:4px}
+  .jh .jh-cards tr:last-child {border:0;padding-bottom:4px}
+  .jh .jh-cards tr td {
+    display:block;
+    padding:0;
+    border:0;
+    min-width:0;
+    font-size:13px;
+    white-space:normal;
+    overflow-wrap:anywhere;
+  }
+  .jh .jh-cards td::before {
+    content:attr(data-label);
+    display:block;
+    margin-bottom:4px;
+    color:var(--j-muted);
+    font-size:11px;
+  }
+  .jh .jh-cards td:last-child:nth-child(odd) {grid-column:1 / -1}
+}
+@media(max-width:390px) {
+  .jh-checks {grid-template-columns:1fr}
+  .jh-band-list div {grid-template-columns:minmax(0,1fr) auto 36px;font-size:12px}
+}

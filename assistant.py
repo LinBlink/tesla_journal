@@ -1,4 +1,5 @@
 """Internal OpenRouter AI assistant service for vehicle summaries, trip/charge advice, and chat."""
+import hashlib
 import json
 import math
 import os
@@ -7,7 +8,9 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from datetime import datetime, timezone
+from bisect import bisect_left
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from email.utils import parsedate_to_datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
@@ -16,11 +19,25 @@ from zoneinfo import ZoneInfo
 import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
+import journal_insights
+import automation_engine
+from drive_naming import auto_name_drive, auto_name_pending, reconcile_unmatched
+from vehicle_todos import list_todos, review_todos
 
 ZONE = ZoneInfo('Asia/Shanghai')
 OPEN_ROUTER_API_KEY = os.environ.get('OPEN_ROUTER_API_KEY', '')
 OPEN_ROUTER_BASE = os.environ.get('OPEN_ROUTER_BASE_URL_OPENAI', 'https://openrouter.ai/api/v1').rstrip('/')
 OPEN_ROUTER_MODEL = os.environ.get('OPEN_ROUTER_MODEL', 'openrouter/free')
+DINGDONG_LLM_BASE = os.environ.get('DINGDONG_LLM_BASE_URL', '').rstrip('/')
+DINGDONG_LLM_MODEL = os.environ.get('DINGDONG_LLM_MODEL', '').strip()
+DINGDONG_LLM_API_KEY = os.environ.get('DINGDONG_LLM_API_KEY', '').strip()
+FREE_NON_REASONING_MODEL = 'nvidia/nemotron-3.5-lightning:free'
+FREE_REASONING_MODEL = 'particle-ai/particle-1:free'
+FREE_SECONDARY_MODEL = 'baidu/ernie-5.5-flash-preview:free'
+DRIVE_SCORE_PREFIX = journal_insights.DRIVE_SCORE_PREFIX
+MIN_DRIVE_SCORE_KM = 5
+LOCAL_SCORE_MODEL = 'Journal · 本地评估'
+SUMMARY_SCOPES = ('state_summary', 'history_summary', 'charging_summary', 'weekly_digest')
 
 STATE_INTERVAL = int(os.environ.get('AI_STATE_INTERVAL_SEC', '1800'))
 HISTORY_INTERVAL = int(os.environ.get('AI_HISTORY_INTERVAL_SEC', '14400'))
@@ -28,6 +45,9 @@ HISTORY_INTERVAL = int(os.environ.get('AI_HISTORY_INTERVAL_SEC', '14400'))
 _quota_lock = threading.Lock()
 _quota_backoff = None
 _gen_lock = threading.Lock()
+_report_lock = threading.Lock()
+_dingdong_lock = threading.Lock()
+_dingdong_after = 0.0
 
 
 def connect():
@@ -55,6 +75,19 @@ def ensure_schema(c):
             model TEXT NOT NULL,
             updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
         );
+        ALTER TABLE ai_insights ADD COLUMN IF NOT EXISTS drive_score SMALLINT CHECK (drive_score BETWEEN 0 AND 100);
+        ALTER TABLE ai_insights ADD COLUMN IF NOT EXISTS route_source TEXT;
+        ALTER TABLE ai_insights ADD COLUMN IF NOT EXISTS drive_deductions TEXT;
+        DO $grant$
+        BEGIN
+            IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname='journal_reader') THEN
+                IF NOT has_column_privilege('journal_reader','ai_insights','drive_deductions','SELECT')
+                   OR NOT has_column_privilege('journal_reader','ai_insights','data_signature','SELECT') THEN
+                    GRANT SELECT (scope_key, car_id, drive_score, drive_deductions, data_signature) ON ai_insights TO journal_reader;
+                END IF;
+            END IF;
+        END;
+        $grant$;
         CREATE TABLE IF NOT EXISTS ai_chat_messages (
             id BIGSERIAL PRIMARY KEY,
             car_id BIGINT NOT NULL DEFAULT 1,
@@ -62,17 +95,34 @@ def ensure_schema(c):
             content TEXT NOT NULL,
             created_at TIMESTAMPTZ NOT NULL DEFAULT now()
         );
+        ALTER TABLE ai_chat_messages ADD COLUMN IF NOT EXISTS refs JSONB NOT NULL DEFAULT '[]';
+        ALTER TABLE ai_chat_messages ADD COLUMN IF NOT EXISTS source TEXT;
         CREATE TABLE IF NOT EXISTS ai_quota_state (
             id INTEGER PRIMARY KEY CHECK(id=1),
             state JSONB NOT NULL DEFAULT '{}',
             updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
         );
+        CREATE TABLE IF NOT EXISTS ai_vehicle_todos (
+            id BIGSERIAL PRIMARY KEY,
+            car_id BIGINT NOT NULL,
+            task_key TEXT NOT NULL,
+            observed_at TIMESTAMPTZ NOT NULL,
+            evidence JSONB NOT NULL,
+            model TEXT NOT NULL,
+            completed_at TIMESTAMPTZ,
+            completion JSONB,
+            completion_model TEXT,
+            UNIQUE(car_id,task_key,observed_at)
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS ai_vehicle_todos_one_open
+            ON ai_vehicle_todos (car_id,task_key) WHERE completed_at IS NULL;
         INSERT INTO ai_quota_state(id, state) VALUES(1, '{}') ON CONFLICT DO NOTHING;
         ALTER TABLE drives ADD COLUMN IF NOT EXISTS custom_name TEXT;
         ALTER TABLE drives ADD COLUMN IF NOT EXISTS name_source TEXT;
         ALTER TABLE drives ADD COLUMN IF NOT EXISTS name_matched_drive_id BIGINT;
         ALTER TABLE drives ADD COLUMN IF NOT EXISTS name_updated_at TIMESTAMPTZ;
     ''')
+    automation_engine.ensure_automation_schema(c)
 
 
 def bj(dt):
@@ -121,6 +171,16 @@ class QuotaError(Exception):
         self.quota = quota
 
 
+class OpenRouterConnectionError(RuntimeError):
+    pass
+
+
+class OpenRouterProviderBusy(RuntimeError):
+    def __init__(self, headers):
+        super().__init__('OpenRouter 免费模型的上游额度暂不可用')
+        self.headers = headers
+
+
 def strip_thinking(text):
     if not text:
         return ''
@@ -130,6 +190,10 @@ def strip_thinking(text):
 
 
 def check_openrouter_error(status, error, headers):
+    metadata = error.get('metadata') or {}
+    limit_source = metadata.get('limit_source') if isinstance(metadata, dict) else None
+    if status == 429 and isinstance(limit_source, str) and limit_source.startswith('upstream_provider'):
+        raise OpenRouterProviderBusy(headers)
     if status == 429:
         reason = 'OpenRouter 免费请求已被限流'
         raise QuotaError(reason, pause_openrouter(reason, headers, 300))
@@ -145,16 +209,143 @@ def check_openrouter_error(status, error, headers):
     raise RuntimeError(f'OpenRouter 请求失败 ({status}): {message[:180]}')
 
 
-def call_openrouter(system_prompt, messages, max_tokens=900):
+def call_openrouter(system_prompt, messages, max_tokens=900, drive_review=False):
     quota = query_quota()
     if quota.get('quota_exceeded'):
         raise QuotaError(quota['reason'], quota)
 
+    budget = max(max_tokens, 1024)
+    low_reasoning = {'effort': 'low', 'exclude': True}
+    no_reasoning = {'enabled': False}
+    if OPEN_ROUTER_MODEL == 'openrouter/free':
+        if drive_review:
+            attempts = ((FREE_NON_REASONING_MODEL, budget, no_reasoning),
+                        (FREE_REASONING_MODEL, 3072, low_reasoning),
+                        (FREE_SECONDARY_MODEL, 4096, None))
+        else:
+            attempts = ((OPEN_ROUTER_MODEL, max(budget, 1536), None),
+                        (FREE_NON_REASONING_MODEL, budget, no_reasoning),
+                        (FREE_REASONING_MODEL, 3072, low_reasoning))
+        timeout = 16
+    else:
+        attempts = ((OPEN_ROUTER_MODEL, budget, low_reasoning), (OPEN_ROUTER_MODEL, budget * 2, low_reasoning))
+        timeout = 23
+    for index, (model, token_limit, reasoning) in enumerate(attempts):
+        last = index == len(attempts) - 1
+        try:
+            text, reason, served_model = openrouter_completion(system_prompt, messages, model, token_limit, reasoning, timeout)
+        except OpenRouterProviderBusy as error:
+            if not last:
+                continue
+            raise QuotaError(str(error), pause_openrouter(str(error), error.headers, 60)) from error
+        except OpenRouterConnectionError:
+            if not last:
+                continue
+            raise
+        if text and reason != 'length':
+            return text, served_model
+        if reason == 'content_filter':
+            raise RuntimeError('OpenRouter 已过滤此回复，请调整输入后重试')
+    if reason == 'length':
+        raise RuntimeError('OpenRouter 的可用模型未能完成回复，请稍后重试')
+    raise RuntimeError('OpenRouter 重试后仍未生成正文，请稍后重试')
+
+
+def call_dingdong_local(system_prompt, messages, max_tokens=160, timeout=25):
     payload = {
-        'model': OPEN_ROUTER_MODEL,
-        'max_tokens': max(max_tokens, 768),
+        'model': DINGDONG_LLM_MODEL,
+        'max_tokens': max_tokens,
+        'temperature': 0.4,
         'messages': [{'role': 'system', 'content': system_prompt}, *messages],
     }
+    headers = {'Content-Type': 'application/json'}
+    if DINGDONG_LLM_API_KEY:
+        headers['Authorization'] = f'Bearer {DINGDONG_LLM_API_KEY}'
+    request = urllib.request.Request(
+        f'{DINGDONG_LLM_BASE}/chat/completions',
+        data=json.dumps(payload).encode('utf-8'),
+        headers=headers,
+        method='POST',
+    )
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(request, timeout=timeout) as response:
+            data = json.load(response)
+    except (urllib.error.URLError, TimeoutError, ValueError, OSError) as error:
+        raise RuntimeError(f'本地模型连接失败: {error}') from error
+
+    if not isinstance(data, dict):
+        raise RuntimeError('本地模型返回了无效响应')
+    for choice in data.get('choices') or []:
+        if not isinstance(choice, dict):
+            continue
+        message = choice.get('message') or {}
+        content = message.get('content') if isinstance(message, dict) else None
+        text = strip_thinking(content) if isinstance(content, str) else ''
+        if text:
+            return text, data.get('model') or DINGDONG_LLM_MODEL
+    raise RuntimeError('本地模型未生成有效内容')
+
+
+def dingdong_note(context):
+    global _dingdong_after
+    use_local = bool(DINGDONG_LLM_BASE and DINGDONG_LLM_MODEL)
+    can_openrouter = bool(
+        OPEN_ROUTER_API_KEY
+        and (OPEN_ROUTER_MODEL == 'openrouter/free' or OPEN_ROUTER_MODEL.endswith(':free'))
+    )
+    if not use_local and not can_openrouter:
+        return {'error': 'ai_unavailable'}, 503
+    if not isinstance(context, dict) or not (
+        context.get('battery_percent') is not None or context.get('tires') or context.get('charge_state')
+    ):
+        return {'error': 'vehicle_data_pending'}, 409
+    if not _dingdong_lock.acquire(blocking=False):
+        return {'error': 'ai_busy'}, 429
+    try:
+        if time.monotonic() < _dingdong_after:
+            return {'error': 'ai_busy'}, 429
+        _dingdong_after = time.monotonic() + (8 if use_local else 90)
+        prompt = (
+            '你是 TeslaDingdong 特斯拉助手。车辆已挂 P 挡。依据输入数据给一句 40 字内的简体中文出发前建议。'
+            '只用当前数据，空值代表未知。不要诊断故障，不要猜路况、限速或续航，不要保证安全。'
+            '胎压目标仅作参考，轻微偏差不称为异常。若无明确行动，简短描述已读到的有效信息。'
+            '只输出自然语言一句，不用标题、列表或 Markdown。'
+        )
+        user_msg = [{'role': 'user', 'content': json.dumps(context, ensure_ascii=False)}]
+        source = '本地 AI' if use_local else 'OpenRouter'
+        if use_local:
+            try:
+                text, _ = call_dingdong_local(prompt, user_msg)
+            except RuntimeError as error:
+                print(f'Dingdong local LLM failed: {error}', flush=True)
+                if not can_openrouter:
+                    return {'error': 'ai_unavailable'}, 503
+                _dingdong_after = time.monotonic() + 90
+                source = 'OpenRouter'
+                text, _ = call_openrouter(prompt, user_msg)
+        else:
+            text, _ = call_openrouter(prompt, user_msg)
+        text = ' '.join(text.split()).strip(' "\'*#-')
+        if not text:
+            return {'error': 'ai_unavailable'}, 503
+        return {'advice': text[:76], 'source': source}, 200
+    except QuotaError:
+        return {'error': 'ai_busy'}, 429
+    except RuntimeError:
+        return {'error': 'ai_unavailable'}, 503
+    finally:
+        _dingdong_lock.release()
+
+
+def openrouter_completion(system_prompt, messages, model, token_limit, reasoning, timeout):
+    payload = {
+        'model': model,
+        'max_tokens': token_limit,
+        'messages': [{'role': 'system', 'content': system_prompt}, *messages],
+    }
+    if reasoning is not None:
+        payload['reasoning'] = reasoning
     request = urllib.request.Request(
         f'{OPEN_ROUTER_BASE}/chat/completions',
         data=json.dumps(payload).encode('utf-8'),
@@ -163,7 +354,7 @@ def call_openrouter(system_prompt, messages, max_tokens=900):
     )
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
-        with opener.open(request, timeout=45) as response:
+        with opener.open(request, timeout=timeout) as response:
             data = json.load(response)
             headers = response.headers
     except urllib.error.HTTPError as error:
@@ -174,19 +365,39 @@ def call_openrouter(system_prompt, messages, max_tokens=900):
                 detail = {}
             check_openrouter_error(error.code, detail if isinstance(detail, dict) else {}, error.headers)
     except (urllib.error.URLError, TimeoutError) as error:
-        raise RuntimeError('OpenRouter 连接失败，请稍后重试') from error
+        raise OpenRouterConnectionError('OpenRouter 连接失败，请稍后重试') from error
     except ValueError as error:
         raise RuntimeError('OpenRouter 返回了无效的响应') from error
 
-    choice = (data.get('choices') or [{}])[0]
-    error = data.get('error') or choice.get('error')
+    if not isinstance(data, dict):
+        raise RuntimeError('OpenRouter 返回了无效的响应')
+    error = data.get('error')
     if isinstance(error, dict):
         check_openrouter_error(error.get('code', 502), error, headers)
-    message = choice.get('message') or {}
-    text = strip_thinking(message.get('content') or '')
-    if not text:
-        raise RuntimeError('OpenRouter 未返回有效内容，请重试')
-    return text
+    served_model = data.get('model') or model
+    reasons = []
+    for choice in data.get('choices') or []:
+        if not isinstance(choice, dict):
+            continue
+        error = choice.get('error')
+        if isinstance(error, dict):
+            check_openrouter_error(error.get('code', 502), error, headers)
+        reason = choice.get('finish_reason')
+        reasons.append(reason)
+        message = choice.get('message') or {}
+        content = message.get('content') if isinstance(message, dict) else None
+        if isinstance(content, list):
+            content = ''.join(part['text'] for part in content
+                              if isinstance(part, dict) and part.get('type') in ('text', 'output_text')
+                              and isinstance(part.get('text'), str))
+        text = strip_thinking(content) if isinstance(content, str) else ''
+        if text and reason not in ('length', 'content_filter', 'error', 'tool_calls'):
+            return text, reason, served_model
+    reason = next((reason for reason in ('content_filter', 'length') if reason in reasons), None)
+    if reason == 'length':
+        usage = data.get('usage') or {}
+        print(f'OpenRouter output truncated: model={served_model}, completion_tokens={usage.get("completion_tokens")}', flush=True)
+    return '', reason, served_model
 
 
 def _parse_alert_dt(val):
@@ -418,41 +629,6 @@ def scope_spec(c, car_id, scope_key):
         )
         return '充电历史与养护建议', prompt, sig, HISTORY_INTERVAL
 
-    if scope_key.startswith('drive:'):
-        did = int(scope_key.split(':', 1)[1])
-        drive = c.execute(
-            '''SELECT d.*, COALESCE(ga.name, a.display_name) AS start_location, COALESCE(gb.name, b.display_name) AS end_location
-               FROM drives d
-               LEFT JOIN addresses a ON a.id=d.start_address_id LEFT JOIN addresses b ON b.id=d.end_address_id
-               LEFT JOIN geofences ga ON ga.id=d.start_geofence_id LEFT JOIN geofences gb ON gb.id=d.end_geofence_id
-               WHERE d.id=%s AND d.car_id=%s''',
-            (did, car_id),
-        ).fetchone()
-        if not drive:
-            raise ValueError('未找到该行程')
-        pts = c.execute(
-            '''SELECT date, speed, power, battery_level, rated_battery_range_km, outside_temp, inside_temp
-               FROM positions WHERE drive_id=%s ORDER BY date''',
-            (did,),
-        ).fetchall()
-        sampled = pts[::max(1, len(pts) // 25)] if pts else []
-        drive_alerts = [
-            a for a in ctx['recent_alerts']
-            if a['time'] and drive['start_date'] and a['time'].replace(tzinfo=None) >= drive['start_date']
-            and (not drive['end_date'] or a['time'].replace(tzinfo=None) <= drive['end_date'])
-        ]
-        sig = f"v4|{drive['end_date']}|{drive['distance']}|{len(pts)}"
-        prompt = (
-            f'针对行程 #{did} 输出规范复盘（总字数 ≤ 170 字，禁止逐条罗列采样，重点分析起终点、能耗、动能回收与途中告警）。{fmt_rule}\n\n'
-            + json.dumps({
-                'drive': {**drive, 'start_bj': bj(drive['start_date']), 'end_bj': bj(drive['end_date'])},
-                'sample_count': len(pts),
-                'sampled_points': [{**p, 'time_bj': bj(p['date'])} for p in sampled],
-                'alerts_during_drive': [{**a, 'time_bj': bj(a['time'])} for a in drive_alerts],
-            }, default=str, ensure_ascii=False)
-        )
-        return f'行程 #{did} AI 总结与建议', prompt, sig, 86400 * 30
-
     if scope_key.startswith('charge:'):
         cid = int(scope_key.split(':', 1)[1])
         chg = c.execute(
@@ -501,13 +677,234 @@ def scope_spec(c, car_id, scope_key):
     raise ValueError('不支持的分析类型')
 
 
-def generate_insight(c, car_id, scope_key, force=False):
-    title, prompt, sig, max_age = scope_spec(c, car_id, scope_key)
-    row = c.execute('SELECT * FROM ai_insights WHERE scope_key=%s', (scope_key,)).fetchone()
+def drive_evidence(drive, rows):
+    """Score only when both independent dimensions have enough observed data."""
+    start_at, end_at = drive.get('start_date'), drive.get('end_date')
+    duration = (end_at - start_at).total_seconds() if start_at and end_at else 0
+    distance = float(drive.get('distance') or 0)
+    rows = [p for p in rows if (not start_at or p['date'] >= start_at)
+            and (not end_at or p['date'] <= end_at)]
+    speeds = [p for p in rows if p['fresh_speed'] and p['speed'] is not None
+              and 0 <= p['speed'] <= 300]
+    intervals, observed = [], 0
+    for a, b in zip(speeds, speeds[1:]):
+        gap = (b['date'] - a['date']).total_seconds()
+        if 1 <= gap <= 15:
+            observed += gap
+            if max(a['speed'], b['speed']) > 0:
+                intervals.append((a, b, gap))
+    coverage = min(1.0, observed / duration) if duration > 0 else 0
+    smooth_supported = len(intervals) >= 5 and coverage >= .4
+
+    pedal_times = []
+    for row in rows:
+        try:
+            pedal = float(row.get('pedal'))
+        except (TypeError, ValueError):
+            continue
+        if 95 <= pedal <= 100:
+            pedal_times.append((row['date'], pedal))
+
+    events = {'强减速': [], '急加速': [], '接近全油门': [
+        (at, at, pedal, f'油门踏板 {pedal:g}%') for at, pedal in pedal_times
+    ]}
+    for a, b, gap in intervals:
+        label, rate = journal_insights.speed_change(a['speed'], b['speed'], gap)
+        if not label:
+            continue
+        if label == '急加速':
+            i = bisect_left(pedal_times, (a['date'] - timedelta(seconds=3),))
+            if i < len(pedal_times) and pedal_times[i][0] <= b['date'] + timedelta(seconds=3):
+                continue
+        evidence = f"{a['speed']:.0f}→{b['speed']:.0f} km/h（{gap:.1f} 秒，平均 {abs(rate):.1f} m/s²）"
+        events[label].append((a['date'], b['date'], abs(rate), evidence))
+
+    reasons, counts, missing = [], {}, []
+    remaining = 60
+    # Keep the short-trip weights. For longer journeys compare events per 20 km.
+    weight = 20 / max(20, distance)
+    for label, per_event in (('接近全油门', 8), ('强减速', 5), ('急加速', 5)):
+        samples = events[label]
+        count = 0
+        last_end = None
+        for start, end, _, _ in samples:
+            if last_end is None or start > last_end + timedelta(seconds=3):
+                count += 1
+            last_end = end
+        counts[label] = count
+        if not count:
+            continue
+        deduction = min(remaining, max(1, math.floor(count * per_event * weight + .5)))
+        if deduction:
+            peak = max(samples, key=lambda event: event[2])
+            scale = f'，按 20/{distance:.2f} km 折算' if weight < 1 else ''
+            reasons.append(f'{label} {count} 次（{bj(peak[0])}，{peak[3]}），每次 {per_event} 分{scale}，扣 {deduction} 分。')
+            remaining -= deduction
+
+    achievement = None
+    start_range, end_range = drive['start_rated_range_km'], drive['end_rated_range_km']
+    if (not drive.get('charging_overlap') and start_range is not None and end_range is not None
+            and start_range > end_range >= 0):
+        consumed = float(start_range) - float(end_range)
+        if consumed > 0:
+            achievement = round(distance / consumed * 100, 1)
+    efficiency_deduction = 0
+    if achievement is not None and achievement < 100:
+        efficiency_deduction = min(40, max(1, round((100 - achievement) * .4)))
+        reasons.append(f'表显达成率 {achievement:.1f}%（行驶 {distance:.2f} km，表显消耗 {consumed:.2f} km），扣 {efficiency_deduction} 分。')
+
+    if distance < MIN_DRIVE_SCORE_KM or not end_at:
+        missing.append('仅为已结束且至少 5 公里的行程评分')
+    if not smooth_supported:
+        missing.append('需至少 5 组移动车速，连续车速采样覆盖至少 40%')
+    if drive.get('charging_overlap'):
+        missing.append('行程与充电记录重叠，表显变化无法归属')
+    elif achievement is None:
+        missing.append('起终点表显里程缺失或未下降')
+    return {
+        'score': None if missing else 40 + remaining - efficiency_deduction,
+        'deductions': [] if missing else reasons,
+        'missing': missing,
+        'events': counts,
+        'distance_km': round(distance, 2),
+        'speed_coverage_pct': round(coverage * 100, 1),
+        'effective_speed_intervals': len(intervals),
+        'smooth_data_sufficient': smooth_supported,
+        'rated_range_achievement_pct': achievement,
+    }
+
+
+def drive_insight_spec(c, car_id, scope_key):
+    did = int(scope_key.split(':', 1)[1])
+    drive = c.execute(f'''
+        SELECT d.start_date,d.end_date,d.distance,d.start_rated_range_km,d.end_rated_range_km,
+               {journal_insights.CHARGING_OVERLAP} AS charging_overlap
+        FROM drives d WHERE d.id=%s AND d.car_id=%s
+    ''', (did, car_id)).fetchone()
+    if not drive:
+        raise ValueError('未找到该行程')
+    if drive['end_date'] is None or (drive['distance'] or 0) < MIN_DRIVE_SCORE_KM:
+        raise ValueError('仅为已结束且至少 5 公里的行程评分')
+    rows = c.execute('''
+        SELECT p.date,p.speed,
+               p.source IN ('fleet_api','teslamate_import')
+                 OR (p.source='fleet_telemetry' AND jsonb_typeof(r.payload->'VehicleSpeed') IN ('number','string')) AS fresh_speed,
+               CASE WHEN p.source='fleet_telemetry' THEN r.payload->>'PedalPosition' END AS pedal
+        FROM positions p LEFT JOIN raw_responses r ON r.id=p.raw_id AND r.car_id=p.car_id
+        WHERE p.car_id=%s AND p.drive_id=%s ORDER BY p.date,p.id
+    ''', (car_id, did)).fetchall()
+    evidence = drive_evidence(drive, rows)
+    prompt = json.dumps(evidence, ensure_ascii=False, separators=(',', ':'))
+    sig = DRIVE_SCORE_PREFIX + hashlib.sha256(prompt.encode()).hexdigest()
+    return f'行程 #{did} AI 总结与建议', evidence, sig, evidence['score'], '\n'.join(evidence['deductions']) or None
+
+
+def _drive_note(evidence):
+    text = (f"车速采样覆盖 {evidence['speed_coverage_pct']:.1f}%，"
+            f"有效移动区间 {evidence['effective_speed_intervals']} 组。")
+    if evidence['missing']:
+        return text + '、'.join(evidence['missing']) + '，本次暂不评分。'
+    return text + f"表显达成率 {evidence['rated_range_achievement_pct']:.1f}%。"
+
+
+def _cache_keys(car_id, scope):
+    """Read both naming schemes for this vehicle, including old single-car caches."""
+    if scope in SUMMARY_SCOPES:
+        return [scope, f'car:{car_id}:{scope}']
+    return [scope]
+
+
+def _cached_insight(c, car_id, scope):
+    return c.execute('''
+        SELECT * FROM ai_insights WHERE car_id=%s AND scope_key=ANY(%s)
+        ORDER BY updated_at DESC,scope_key DESC LIMIT 1
+    ''', (car_id, _cache_keys(car_id, scope))).fetchone()
+
+
+def _public_insight(row, **extra):
+    """Keep a storage-only car prefix out of the public API."""
+    key = row['scope_key']
+    suffix = key.removeprefix(f"car:{row['car_id']}:")
+    return {**row, 'scope_key': suffix if suffix in SUMMARY_SCOPES else key,
+            'updated_bj': bj(row['updated_at']), **extra}
+
+
+def _save_insight(c, car_id, scope, previous, values):
+    keys = _cache_keys(car_id, scope)
+    if scope in SUMMARY_SCOPES:
+        # Keep the key that belongs to this vehicle. On a fresh installation
+        # only the first car can claim an unqualified legacy key.
+        if previous:
+            keys = [previous['scope_key']]
+        elif c.execute('SELECT 1 FROM cars WHERE id<%s LIMIT 1', (car_id,)).fetchone():
+            keys = keys[1:]
+    for key in keys:
+        # The unqualified key can already belong to a different car after an
+        # import. PostgreSQL returns no row in that case; try the scoped key.
+        saved = c.execute('''
+            INSERT INTO ai_insights(scope_key, car_id, title, content, data_signature, model,
+                                    drive_score, route_source, drive_deductions, updated_at)
+            VALUES(%s, %s, %s, %s, %s, %s, %s, %s, %s, now())
+            ON CONFLICT(scope_key) DO UPDATE SET title=excluded.title, content=excluded.content,
+                data_signature=excluded.data_signature, model=excluded.model, drive_score=excluded.drive_score,
+                route_source=excluded.route_source, drive_deductions=excluded.drive_deductions, updated_at=now()
+            WHERE ai_insights.car_id=excluded.car_id
+            RETURNING *
+        ''', (key, car_id, *values)).fetchone()
+        if saved:
+            return saved
+    raise ValueError('分析记录所属车辆不匹配')
+
+
+def overview_insights(c, car_id):
+    keys = [key for scope in SUMMARY_SCOPES for key in _cache_keys(car_id, scope)]
+    summaries = {scope: None for scope in SUMMARY_SCOPES}
+    for row in c.execute('''
+        SELECT * FROM ai_insights WHERE car_id=%s AND scope_key=ANY(%s)
+        ORDER BY updated_at DESC,scope_key DESC
+    ''', (car_id, keys)):
+        item = _public_insight(row)
+        if summaries[item['scope_key']] is None:
+            summaries[item['scope_key']] = item
+    # Cache writes, rescoring and manual refreshes never change event order.
+    drives = c.execute('''
+        SELECT i.* FROM drives d JOIN ai_insights i
+          ON i.car_id=d.car_id AND i.scope_key='drive:'||d.id
+        WHERE d.car_id=%s AND d.end_date IS NOT NULL AND d.distance>=%s
+          AND i.data_signature LIKE %s
+        ORDER BY d.start_date DESC NULLS LAST,d.id DESC LIMIT 5
+    ''', (car_id, MIN_DRIVE_SCORE_KM, DRIVE_SCORE_PREFIX + '%'))
+    charges = c.execute('''
+        SELECT i.* FROM charging_processes ch JOIN ai_insights i
+          ON i.car_id=ch.car_id AND i.scope_key='charge:'||ch.id
+        WHERE ch.car_id=%s ORDER BY ch.start_date DESC NULLS LAST,ch.id DESC LIMIT 5
+    ''', (car_id,))
+    return {**summaries, 'drive_insights': [_public_insight(row) for row in drives],
+            'charge_insights': [_public_insight(row) for row in charges]}
+
+
+def generate_insight(c, car_id, scope_key, force=False, *, local_only=False):
+    is_drive = scope_key.startswith('drive:')
+    is_report = scope_key.startswith('report:')
+    drive_score = route_source = drive_deductions = None
+    if is_drive:
+        title, evidence, sig, drive_score, drive_deductions = drive_insight_spec(c, car_id, scope_key)
+        route_source = 'vehicle'
+        max_age = 86400 * 30
+    elif is_report:
+        with c.transaction():
+            c.execute("SET TRANSACTION READ ONLY")
+            c.execute("SET LOCAL statement_timeout='15s'")
+            title, prompt, sig, language = journal_insights.report_spec(c, car_id, scope_key)
+        # Only regenerate when the underlying statistics have changed.
+        force, max_age = False, math.inf
+    else:
+        title, prompt, sig, max_age = scope_spec(c, car_id, scope_key)
+    row = _cached_insight(c, car_id, scope_key)
     if not force and row:
         age = (datetime.now(timezone.utc) - row['updated_at']).total_seconds()
         if row['data_signature'] == sig and age < max_age:
-            return {**row, 'updated_bj': bj(row['updated_at']), 'cached': True}
+            return _public_insight(row, cached=True)
 
     system = (
         '你是高效精炼的 Tesla Model 3 中文 AI 车务顾问。风格要求：\n'
@@ -515,153 +912,82 @@ def generate_insight(c, car_id, scope_key, force=False):
         '2. 严格基于真实数据，不编造未记录指标，重要数值加粗。\n'
         '3. 严格按模板分段输出：`> **核心结论**：...`、`### 关键数据与发现`、`### 分级建议`，建议条目前必须使用 `[优先处理]`、`[优化建议]`、`[养护建议]`、`[参考策略]` 之一标记，不输出思考过程。'
     )
-    max_tok = 380 if scope_key in ('state_summary', 'history_summary', 'charging_summary', 'weekly_digest') else 320
+    max_tok = 380 if scope_key in SUMMARY_SCOPES else 320
+    if is_drive:
+        system = (
+            '用中文简评这次行程的驾驶平顺度和表显达成率，最多两句、合计不超过120字。'
+            '分数和扣分依据由系统计算，页面已单独展示。只根据这些数据给出一条简短建议。'
+            '缺失或采样不足的指标只说明证据有限。强减速只描述车速变化，不推断是否踩刹车或驾驶责任。'
+            'energy 仅是采样覆盖时段的电池放电、回充与净耗电估算，未参与评分，禁止外推全程或重复扣分。'
+        )
+        if not local_only and drive_score is not None:
+            power = journal_insights.trip_energy(c, car_id, int(scope_key.split(':')[1]))
+            prompt = json.dumps({**evidence, 'energy': power}, ensure_ascii=False, default=str)
+    if is_report:
+        if not journal_insights.free_model(OPEN_ROUTER_MODEL):
+            raise ValueError('用车报告仅使用免费模型')
+        system = journal_insights.report_prompt(language)
+    if is_drive and (local_only or drive_score is None):
+        text, model = _drive_note(evidence), LOCAL_SCORE_MODEL
+    else:
+        text, model = call_openrouter(system, [{'role': 'user', 'content': prompt}], max_tokens=max_tok,
+                                      drive_review=is_drive)
+        if is_drive:
+            text = _drive_note(evidence) + '\n\n' + text
     with _gen_lock:
-        text = call_openrouter(system, [{'role': 'user', 'content': prompt}], max_tokens=max_tok)
-        saved = c.execute(
-            '''INSERT INTO ai_insights(scope_key, car_id, title, content, data_signature, model, updated_at)
-               VALUES(%s, %s, %s, %s, %s, %s, now())
-               ON CONFLICT(scope_key) DO UPDATE SET title=excluded.title, content=excluded.content,
-               data_signature=excluded.data_signature, model=excluded.model, updated_at=now()
-               RETURNING *''',
-            (scope_key, car_id, title, text, sig, OPEN_ROUTER_MODEL),
-        ).fetchone()
-    return {**saved, 'updated_bj': bj(saved['updated_at']), 'cached': False}
+        current = _cached_insight(c, car_id, scope_key)
+        if current and (not row or current['updated_at'] != row['updated_at']):
+            return _public_insight(current, cached=True)
+        saved = _save_insight(c, car_id, scope_key, row,
+                              (title, text, sig, model, drive_score, route_source, drive_deductions))
+    return _public_insight(saved, cached=False)
+
+
+def backfill_drive_scores(c, batch=128):
+    """Keep local scores available independently of OpenRouter and its quotas."""
+    pending = c.execute('''
+        SELECT d.id,d.car_id FROM drives d
+        LEFT JOIN ai_insights i ON i.car_id=d.car_id AND i.scope_key='drive:'||d.id
+        WHERE d.end_date IS NOT NULL AND d.distance >= %s
+          AND (i.data_signature IS NULL OR i.data_signature NOT LIKE %s)
+        ORDER BY d.end_date DESC, d.id DESC LIMIT %s
+    ''', (MIN_DRIVE_SCORE_KM, DRIVE_SCORE_PREFIX + '%', batch)).fetchall()
+    for row in pending:
+        generate_insight(c, row['car_id'], f"drive:{row['id']}", local_only=True)
+    return len(pending)
 
 
 def record_quota_state(c, quota):
     c.execute('UPDATE ai_quota_state SET state=%s, updated_at=now() WHERE id=1', (Jsonb(quota),))
 
 
-def _geo_dist_m(lat1, lon1, lat2, lon2):
-    if None in (lat1, lon1, lat2, lon2):
-        return None
-    r = math.pi / 180.0
-    la1, lo1, la2, lo2 = float(lat1) * r, float(lon1) * r, float(lat2) * r, float(lon2) * r
-    h = math.sin((la2 - la1) / 2) ** 2 + math.cos(la1) * math.cos(la2) * math.sin((lo2 - lo1) / 2) ** 2
-    return round(12742000.0 * math.asin(math.sqrt(min(1.0, h))))
-
-
-def _drive_profile(c, d):
-    s_pos = c.execute('SELECT latitude, longitude FROM positions WHERE id=%s', (d['start_position_id'],)).fetchone() if d.get('start_position_id') else None
-    e_pos = c.execute('SELECT latitude, longitude FROM positions WHERE id=%s', (d['end_position_id'],)).fetchone() if d.get('end_position_id') else None
-    if not s_pos:
-        s_pos = c.execute('SELECT latitude, longitude FROM positions WHERE drive_id=%s AND latitude IS NOT NULL ORDER BY date ASC, id ASC LIMIT 1', (d['id'],)).fetchone()
-    if not e_pos:
-        e_pos = c.execute('SELECT latitude, longitude FROM positions WHERE drive_id=%s AND latitude IS NOT NULL ORDER BY date DESC, id DESC LIMIT 1', (d['id'],)).fetchone()
-    st_bj = bj(d.get('start_date'))
-    wd = None
-    if d.get('start_date'):
-        dt = d['start_date'].replace(tzinfo=timezone.utc) if d['start_date'].tzinfo is None else d['start_date']
-        wd = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'][dt.astimezone(ZONE).weekday()]
-    return {
-        'id': d['id'],
-        'custom_name': d.get('custom_name'),
-        'start_bj': st_bj,
-        'end_bj': bj(d.get('end_date')),
-        'weekday': wd,
-        'start_location': d.get('start_location'),
-        'end_location': d.get('end_location'),
-        'distance_km': round(float(d['distance']), 2) if d.get('distance') is not None else None,
-        'duration_min': round(float(d['duration_min']), 1) if d.get('duration_min') is not None else None,
-        'speed_max': round(float(d['speed_max']), 1) if d.get('speed_max') is not None else None,
-        'start_lat': float(s_pos['latitude']) if s_pos and s_pos.get('latitude') is not None else None,
-        'start_lon': float(s_pos['longitude']) if s_pos and s_pos.get('longitude') is not None else None,
-        'end_lat': float(e_pos['latitude']) if e_pos and e_pos.get('latitude') is not None else None,
-        'end_lon': float(e_pos['longitude']) if e_pos and e_pos.get('longitude') is not None else None,
-    }
-
-
-def auto_name_drive(c, car_id, drive_id, force=False):
-    drive = c.execute(
-        '''SELECT d.*, COALESCE(ga.name,a.display_name) AS start_location, COALESCE(gb.name,b.display_name) AS end_location
-           FROM drives d LEFT JOIN addresses a ON a.id=d.start_address_id LEFT JOIN addresses b ON b.id=d.end_address_id
-           LEFT JOIN geofences ga ON ga.id=d.start_geofence_id LEFT JOIN geofences gb ON gb.id=d.end_geofence_id
-           WHERE d.id=%s AND d.car_id=%s''',
-        (drive_id, car_id),
-    ).fetchone()
-    if not drive:
-        raise ValueError('未找到该行程')
-    if not force and (drive.get('end_date') is None or (drive.get('custom_name') or '').strip() or drive.get('name_source') == 'ai_no_match'):
-        return None
-    ref_rows = c.execute(
-        '''SELECT d.*, COALESCE(ga.name,a.display_name) AS start_location, COALESCE(gb.name,b.display_name) AS end_location
-           FROM drives d LEFT JOIN addresses a ON a.id=d.start_address_id LEFT JOIN addresses b ON b.id=d.end_address_id
-           LEFT JOIN geofences ga ON ga.id=d.start_geofence_id LEFT JOIN geofences gb ON gb.id=d.end_geofence_id
-           WHERE d.car_id=%s AND d.id<>%s AND d.custom_name IS NOT NULL AND btrim(d.custom_name)<>''
-           ORDER BY (d.name_source='manual') DESC, d.id DESC LIMIT 40''',
-        (car_id, drive_id),
-    ).fetchall()
-    if not ref_rows:
-        return {'matched': False, 'drive_id': drive_id, 'reason': '暂无已命名的历史行程可供对比，请先手动命名至少一条参考行程。'}
-    target = _drive_profile(c, drive)
-    candidates = []
-    seen_names = set()
-    for r in ref_rows:
-        prof = _drive_profile(c, r)
-        sd = _geo_dist_m(target['start_lat'], target['start_lon'], prof['start_lat'], prof['start_lon'])
-        ed = _geo_dist_m(target['end_lat'], target['end_lon'], prof['end_lat'], prof['end_lon'])
-        prof['start_dist_m'] = sd
-        prof['end_dist_m'] = ed
-        # Keep closest/most recent exemplars (up to 2 per name, max 20 total)
-        key = prof['custom_name'].strip()
-        if sum(1 for x in candidates if x['custom_name'] == key) < 2:
-            candidates.append(prof)
-            seen_names.add(key)
-        if len(candidates) >= 20:
-            break
-    system_prompt = (
-        '你是 Tesla 行程路线识别助手。判断新行程是否与历史上已命名的参考行程属于同一类/同一路线（例如相同起终点、相同通勤/往返地点、相近距离）。\n'
-        '规则：\n'
-        '1. 只能从 candidates 中已有的 custom_name 选择，严禁自创名称。\n'
-        '2. 重点参考 start_dist_m / end_dist_m（起终点坐标距离，单位米）、start_location / end_location、distance_km 和时段。\n'
-        '3. 如果起终点明显不同或无把握，请返回 matched=false。\n'
-        '4. 仅输出 JSON 对象：{"matched": true/false, "name": "精确匹配的custom_name或null", "matched_drive_id": 整数或null, "reason": "简短中文理由"}'
-    )
-    user_prompt = json.dumps({'target': target, 'candidates': candidates}, ensure_ascii=False)
-    raw = call_openrouter(system_prompt, [{'role': 'user', 'content': user_prompt}], max_tokens=220)
-    m = re.search(r'\{[\s\S]*\}', raw)
-    if not m:
-        raise ValueError('AI 返回格式无效')
-    parsed = json.loads(m.group(0))
-    matched = bool(parsed.get('matched'))
-    chosen = str(parsed.get('name') or '').strip()
-    reason = str(parsed.get('reason') or '').strip()[:160]
-    if matched and chosen in seen_names:
-        matched_id = parsed.get('matched_drive_id')
-        try:
-            matched_id = int(matched_id) if matched_id is not None else None
-        except (TypeError, ValueError):
-            matched_id = None
-        if not matched_id or not any(x['id'] == matched_id for x in candidates):
-            matched_id = next((x['id'] for x in candidates if x['custom_name'] == chosen), None)
-        c.execute(
-            '''UPDATE drives SET custom_name=%s, name_source='ai_auto', name_matched_drive_id=%s, name_updated_at=now()
-               WHERE id=%s AND car_id=%s AND (%s OR custom_name IS NULL OR name_source IS DISTINCT FROM 'manual')''',
-            (chosen, matched_id, drive_id, car_id, force),
-        )
-        return {'matched': True, 'drive_id': drive_id, 'custom_name': chosen, 'name_source': 'ai_auto', 'matched_drive_id': matched_id, 'reason': reason}
-    if not drive.get('custom_name'):
-        c.execute(
-            "UPDATE drives SET name_source='ai_no_match', name_updated_at=now() WHERE id=%s AND car_id=%s AND custom_name IS NULL",
-            (drive_id, car_id),
-        )
-    return {'matched': False, 'drive_id': drive_id, 'reason': reason or '未找到起终点与路线明显相似的已命名行程'}
-
-
 def scheduler_loop():
     time.sleep(6)
+    review_retry_after = {}
     while True:
         try:
             with connect() as c:
-                ensure_schema(c)
+                backfill_drive_scores(c)
+                try:
+                    for res in auto_name_pending(c):
+                        if res.get('matched'):
+                            print('Auto-named drive:', res['drive_id'], '->', res['custom_name'], flush=True)
+                except Exception as error:
+                    print('Drive auto-name scheduler err:', type(error).__name__, error, flush=True)
                 q = query_quota()
                 record_quota_state(c, q)
                 if not q.get('quota_exceeded'):
                     cars = c.execute('SELECT id FROM cars ORDER BY id').fetchall()
                     for car in cars:
                         cid = car['id']
-                        for scope in ('state_summary', 'history_summary', 'charging_summary', 'weekly_digest'):
+                        try:
+                            review_todos(c, cid, call_openrouter)
+                        except QuotaError as qe:
+                            record_quota_state(c, qe.quota)
+                            break
+                        except Exception as error:
+                            print('AI vehicle todo error:', type(error).__name__, flush=True)
+                        for scope in SUMMARY_SCOPES:
                             try:
                                 generate_insight(c, cid, scope, force=False)
                             except QuotaError as qe:
@@ -670,31 +996,28 @@ def scheduler_loop():
                             except Exception as e:
                                 print('AI insight schedule err:', scope, e, flush=True)
                         else:
-                            drives = c.execute('SELECT id FROM drives WHERE car_id=%s ORDER BY id DESC LIMIT 10', (cid,)).fetchall()
+                            # Old trips can be reviewed on demand. Re-scoring the
+                            # archive must not spend the entire free model budget.
+                            drives = c.execute('''
+                                SELECT d.id FROM drives d JOIN ai_insights i
+                                ON i.car_id=d.car_id AND i.scope_key='drive:'||d.id
+                                WHERE d.car_id=%s AND d.distance>=%s AND i.model=%s
+                                  AND d.end_date >= (now() AT TIME ZONE 'UTC') - interval '1 day'
+                                  AND i.drive_score IS NOT NULL
+                                ORDER BY d.end_date DESC LIMIT 10
+                            ''', (cid, MIN_DRIVE_SCORE_KM, LOCAL_SCORE_MODEL)).fetchall()
+                            review_retry_after = {key: at for key, at in review_retry_after.items() if at > time.monotonic()}
                             for d in drives:
+                                if d['id'] in review_retry_after:
+                                    continue
                                 try:
-                                    generate_insight(c, cid, f"drive:{d['id']}", force=False)
+                                    generate_insight(c, cid, f"drive:{d['id']}", force=True)
                                 except QuotaError as qe:
                                     record_quota_state(c, qe.quota)
                                     break
                                 except Exception as e:
+                                    review_retry_after[d['id']] = time.monotonic() + 1800
                                     print('AI drive insight err:', d['id'], e, flush=True)
-                            has_named = c.execute("SELECT 1 FROM drives WHERE car_id=%s AND custom_name IS NOT NULL AND btrim(custom_name)<>'' LIMIT 1", (cid,)).fetchone()
-                            if has_named:
-                                unnamed = c.execute(
-                                    "SELECT id FROM drives WHERE car_id=%s AND end_date IS NOT NULL AND (custom_name IS NULL OR btrim(custom_name)='') AND (name_source IS NULL OR name_source='') ORDER BY id DESC LIMIT 5",
-                                    (cid,),
-                                ).fetchall()
-                                for ud in unnamed:
-                                    try:
-                                        res = auto_name_drive(c, cid, ud['id'], force=False)
-                                        if res and res.get('matched'):
-                                            print('AI auto-named drive:', ud['id'], '->', res['custom_name'], flush=True)
-                                    except QuotaError as qe:
-                                        record_quota_state(c, qe.quota)
-                                        break
-                                    except Exception as e:
-                                        print('AI drive auto-name err:', ud['id'], e, flush=True)
                             charges = c.execute('SELECT id FROM charging_processes WHERE car_id=%s ORDER BY id DESC LIMIT 10', (cid,)).fetchall()
                             for ch in charges:
                                 try:
@@ -712,7 +1035,51 @@ def scheduler_loop():
 def encode(v):
     if isinstance(v, datetime):
         return v.replace(tzinfo=timezone.utc).isoformat() if v.tzinfo is None else v.isoformat()
+    if isinstance(v, date):
+        return v.isoformat()
+    if isinstance(v, Decimal):
+        return float(v)
     raise TypeError(type(v).__name__)
+
+
+def chat_reply(c, car_id, text, history):
+    prior = next((r['content'] for r in reversed(history) if r['role'] == 'user'), '')
+    # The assistant process also writes its cache, so explicitly separate the
+    # read-only statistics transaction from chat persistence and model calls.
+    with c.transaction():
+        c.execute("SET TRANSACTION READ ONLY")
+        c.execute("SET LOCAL statement_timeout='15s'")
+        answer = journal_insights.history_answer(c, car_id, text, prior)
+    if answer:
+        answer['source'] = 'local'
+        if (answer.pop('advise', False) and journal_insights.free_model(OPEN_ROUTER_MODEL)
+                and query_quota().get('available')):
+            try:
+                note, _ = call_openrouter(
+                    '根据给定的行车统计补充一句有依据的中文观察或建议，不超过 80 字。'
+                    '不要复述数值、输出数字、链接或标题，不推断未提供的路况、驾驶责任或耗电原因。'
+                    '统计不足就回答“证据不足”。',
+                    [{'role': 'user', 'content': answer['content']}], max_tokens=180)
+                note = ' '.join(note.split())
+                if note and len(note) <= 100 and '证据不足' not in note and not re.search(r'\d|https?://', note):
+                    answer['content'] += '\n\n**AI 观察** ' + note
+                    answer['source'] = 'hybrid'
+            except (QuotaError, RuntimeError):
+                # A failed optional interpretation never hides an exact result.
+                pass
+        return answer
+    ctx = vehicle_context(c, car_id)
+    system = (
+        '你是高效精炼的 Tesla Model 3 中文 AI 助手。风格要求：\n'
+        '1. 严格基于给定真实数据作答，重要数字加粗，不输出思考过程。'
+        '近期行程和充电仅含各 10 条，不能据此推算完整的指定日期历史、做历史排名或推断因果。'
+        '证据不足请明确说明，可建议用户按时间和单个指标提问。'
+        '2. 按需分段回复：核心结论、重点分析、分级建议，建议条目前带 [优先处理] / [优化建议] / [养护建议] / [参考策略] 之一。\n\n'
+        + json.dumps(ctx, default=str, ensure_ascii=False)
+    )
+    messages = [{'role': m['role'], 'content': m['content']} for m in history] + [{'role': 'user', 'content': text}]
+    reply, _ = call_openrouter(system, messages, max_tokens=650)
+    return {'content': reply, 'source': 'openrouter', 'refs': []}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -739,35 +1106,30 @@ class Handler(BaseHTTPRequestHandler):
         car_id = int(q.get('car', ['1'])[0])
         try:
             with connect() as c:
-                ensure_schema(c)
                 if url.path == '/ai/quota':
                     quota = query_quota()
                     record_quota_state(c, quota)
                     return self.send_json({'quota': quota})
+                if url.path == '/ai/todos':
+                    return self.send_json({'tasks': list_todos(c, car_id), 'paused': query_quota()['quota_exceeded']})
                 if url.path == '/ai/overview':
-                    quota = query_quota()
-                    rows = c.execute('SELECT * FROM ai_insights WHERE car_id=%s ORDER BY updated_at DESC', (car_id,)).fetchall()
-                    by_key = {r['scope_key']: {**r, 'updated_bj': bj(r['updated_at'])} for r in rows}
-                    drives = [v for k, v in by_key.items() if k.startswith('drive:')]
-                    charges = [v for k, v in by_key.items() if k.startswith('charge:')]
-                    return self.send_json({
-                        'quota': quota,
-                        'model': OPEN_ROUTER_MODEL,
-                        'state_summary': by_key.get('state_summary'),
-                        'history_summary': by_key.get('history_summary'),
-                        'charging_summary': by_key.get('charging_summary'),
-                        'weekly_digest': by_key.get('weekly_digest'),
-                        'drive_insights': drives[:5],
-                        'charge_insights': charges[:5],
-                    })
+                    return self.send_json({'quota': query_quota(), 'model': OPEN_ROUTER_MODEL,
+                                           **overview_insights(c, car_id)})
                 if url.path == '/ai/insight':
                     scope = q.get('scope', ['state_summary'])[0]
-                    row = c.execute('SELECT * FROM ai_insights WHERE scope_key=%s AND car_id=%s', (scope, car_id)).fetchone()
-                    if q.get('cached_only') == ['1']:
-                        insight = {**row, 'updated_bj': bj(row['updated_at'])} if row else None
+                    if scope.startswith('drive:'):
+                        eligible = c.execute('SELECT 1 FROM drives WHERE id=%s AND car_id=%s AND end_date IS NOT NULL AND distance>=%s',
+                                             (int(scope.split(':', 1)[1]), car_id, MIN_DRIVE_SCORE_KM)).fetchone()
+                        if not eligible:
+                            return self.send_json({'insight': None, 'score_ineligible': True})
+                    row = _cached_insight(c, car_id, scope)
+                    if row and scope.startswith('drive:') and not (row['data_signature'] or '').startswith(DRIVE_SCORE_PREFIX):
+                        row = None
+                    if q.get('cached_only') == ['1'] or scope.startswith('report:'):
+                        insight = _public_insight(row) if row else None
                         return self.send_json({'insight': insight})
                     if row:
-                        return self.send_json({'insight': {**row, 'updated_bj': bj(row['updated_at'])}, 'quota': query_quota()})
+                        return self.send_json({'insight': _public_insight(row), 'quota': query_quota()})
                     try:
                         ins = generate_insight(c, car_id, scope, force=False)
                         return self.send_json({'insight': ins, 'quota': query_quota()})
@@ -775,13 +1137,36 @@ class Handler(BaseHTTPRequestHandler):
                         record_quota_state(c, qe.quota)
                         return self.send_json({'insight': None, 'quota_exceeded': True, 'error': str(qe), 'quota': qe.quota})
                 if url.path == '/ai/chat':
-                    msgs = c.execute('SELECT id, role, content, created_at FROM ai_chat_messages WHERE car_id=%s ORDER BY id DESC LIMIT 40', (car_id,)).fetchall()
+                    msgs = c.execute('SELECT id, role, content, created_at, refs, source FROM ai_chat_messages WHERE car_id=%s ORDER BY id DESC LIMIT 40', (car_id,)).fetchall()
                     msgs.reverse()
                     return self.send_json({
                         'messages': [{**m, 'time_bj': bj(m['created_at'])} for m in msgs],
                         'quota': query_quota(),
                         'model': OPEN_ROUTER_MODEL,
                     })
+                if url.path == '/automation/list':
+                    rules = c.execute(
+                        'SELECT * FROM automation_rules WHERE car_id=%s ORDER BY id DESC',
+                        (car_id,),
+                    ).fetchall()
+                    runs = c.execute(
+                        '''SELECT ar.*, r.name AS rule_name FROM automation_runs ar
+                           LEFT JOIN automation_rules r ON r.id=ar.rule_id
+                           WHERE ar.car_id=%s ORDER BY ar.id DESC LIMIT 30''',
+                        (car_id,),
+                    ).fetchall()
+                    places = c.execute(
+                        '''SELECT name, round(latitude::numeric,6)::double precision AS lat, round(longitude::numeric,6)::double precision AS lon, radius AS radius_m, 'geofence' AS source
+                           FROM geofences WHERE latitude IS NOT NULL AND longitude IS NOT NULL
+                           UNION ALL
+                           SELECT COALESCE(name, split_part(display_name, ',', 1)) AS name, round(latitude::numeric,6)::double precision AS lat, round(longitude::numeric,6)::double precision AS lon, 250 AS radius_m, 'addresses' AS source
+                           FROM (SELECT DISTINCT ON (COALESCE(name, display_name)) name, display_name, latitude, longitude, id FROM addresses WHERE latitude IS NOT NULL AND longitude IS NOT NULL ORDER BY COALESCE(name, display_name), id DESC) a
+                           LIMIT 16'''
+                    ).fetchall()
+                    automation_engine.ensure_automation_schema(c)
+                    snap = automation_engine.build_vehicle_snapshot(c, car_id)
+                    ntfy = automation_engine.get_ntfy_settings(c, car_id)
+                    return self.send_json({'rules': rules, 'runs': runs, 'snapshot': snap, 'known_places': places, 'ntfy': ntfy})
             self.send_json({'error': '未找到接口'}, 404)
         except Exception as e:
             self.send_json({'error': str(e)}, 500)
@@ -790,16 +1175,26 @@ class Handler(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         try:
             body = self.read_json()
+            if url.path == '/ai/dingdong':
+                advice, status = dingdong_note(body)
+                return self.send_json(advice, status)
             car_id = int(body.get('car') or 1)
             with connect() as c:
-                ensure_schema(c)
                 if url.path == '/ai/insight':
                     scope = str(body.get('scope') or 'state_summary')
                     force = bool(body.get('force', True))
-                    scopes = ['state_summary', 'history_summary', 'charging_summary', 'weekly_digest'] if scope == 'all' else [scope]
+                    scopes = SUMMARY_SCOPES if scope == 'all' else [scope]
                     out = {}
                     for sc in scopes:
-                        out[sc] = generate_insight(c, car_id, sc, force=force)
+                        if sc.startswith('report:'):
+                            if not _report_lock.acquire(blocking=False):
+                                return self.send_json({'error': '正在解读用车报告，请稍后重试'}, 409)
+                            try:
+                                out[sc] = generate_insight(c, car_id, sc, force=False)
+                            finally:
+                                _report_lock.release()
+                        else:
+                            out[sc] = generate_insight(c, car_id, sc, force=force)
                     return self.send_json({'insights': out, 'insight': out.get(scope), 'quota': query_quota()})
 
                 if url.path == '/ai/chat':
@@ -808,42 +1203,179 @@ class Handler(BaseHTTPRequestHandler):
                         return self.send_json({'error': '请输入问题'}, 400)
                     history = c.execute('SELECT role, content FROM ai_chat_messages WHERE car_id=%s ORDER BY id DESC LIMIT 12', (car_id,)).fetchall()
                     history.reverse()
-                    ctx = vehicle_context(c, car_id)
-                    system = (
-                        '你是高效精炼的 Tesla Model 3 中文 AI 助手。风格要求：\n'
-                        '1. 严禁长篇套话，严格基于真实数据作答，重要数字加粗，不输出思考过程。\n'
-                        '2. 按规范模板分段回复：`> **核心结论**：1 句话直给结论`、`### 重点分析`（1-3 条）、`### 分级建议`（建议条目前带 `[优先处理]` / `[优化建议]` / `[养护建议]` / `[参考策略]` 之一）。\n\n'
-                        + json.dumps(ctx, default=str, ensure_ascii=False)
-                    )
-                    messages = [{'role': m['role'], 'content': m['content']} for m in history] + [{'role': 'user', 'content': text}]
-                    reply = call_openrouter(system, messages, max_tokens=650)
-                    c.execute('INSERT INTO ai_chat_messages(car_id, role, content) VALUES(%s, %s, %s)', (car_id, 'user', text))
-                    saved = c.execute('INSERT INTO ai_chat_messages(car_id, role, content) VALUES(%s, %s, %s) RETURNING id, role, content, created_at', (car_id, 'assistant', reply)).fetchone()
+                    reply = chat_reply(c, car_id, text, history)
+                    with c.transaction():
+                        c.execute('INSERT INTO ai_chat_messages(car_id, role, content) VALUES(%s, %s, %s)', (car_id, 'user', text))
+                        saved = c.execute('''
+                            INSERT INTO ai_chat_messages(car_id,role,content,refs,source)
+                            VALUES(%s, 'assistant', %s, %s, %s)
+                            RETURNING id,role,content,created_at,refs,source
+                        ''', (car_id, reply['content'], Jsonb(reply['refs']), reply['source'])).fetchone()
                     return self.send_json({'reply': {**saved, 'time_bj': bj(saved['created_at'])}, 'quota': query_quota()})
+
+                if url.path == '/automation/design':
+                    prompt = str(body.get('prompt') or '').strip()
+                    if not prompt:
+                        return self.send_json({'error': '请输入自动化需求描述'}, 400)
+                    snap = automation_engine.build_vehicle_snapshot(c, car_id)
+                    car_row = c.execute('SELECT vin FROM cars WHERE id=%s', (car_id,)).fetchone()
+                    vin = car_row['vin'] if car_row else 'LRW3E7EU4TC072919'
+                    places = c.execute('SELECT name, round(latitude::numeric,6) AS lat, round(longitude::numeric,6) AS lon FROM geofences UNION ALL SELECT name, round(latitude::numeric,6) AS lat, round(longitude::numeric,6) AS lon FROM addresses WHERE name IS NOT NULL LIMIT 16').fetchall()
+                    designer = 'local'
+                    model_used = '本地规则解析器'
+                    draft = None
+                    if OPEN_ROUTER_API_KEY and not query_quota().get('quota_exceeded'):
+                        try:
+                            txt, served = call_openrouter(
+                                automation_engine.ai_system_prompt(snap, places),
+                                [{'role': 'user', 'content': prompt}],
+                                max_tokens=1100,
+                            )
+                            parsed = automation_engine.extract_json_object(txt)
+                            draft = automation_engine.normalize_rule(parsed, vin=vin)
+                            designer = 'openrouter'
+                            model_used = served
+                        except Exception as ex:
+                            print('AI automation design fallback:', type(ex).__name__, str(ex)[:120], flush=True)
+                    if draft is None:
+                        draft = automation_engine.parse_prompt_locally(prompt, snapshot=snap, c=c)
+                    for cond in draft.get('conditions', []):
+                        if cond.get('type') == 'location_name' and cond.get('lat') is None and cond.get('name'):
+                            loc = automation_engine.resolve_location(c, cond['name'], bias_lat=snap.get('latitude'), bias_lon=snap.get('longitude'))
+                            cond.update(loc)
+                    ev = automation_engine.evaluate_rule(c, draft, car_id, respect_cooldown=False)
+                    return self.send_json({'ok': True, 'designer': designer, 'model': model_used, 'prompt': prompt, 'rule': draft, 'evaluation': ev})
+
+                if url.path == '/automation/resolve-place':
+                    name = str(body.get('name') or '').strip()
+                    if not name:
+                        return self.send_json({'error': '请输入地点关键词'}, 400)
+                    snap = automation_engine.build_vehicle_snapshot(c, car_id)
+                    loc = automation_engine.resolve_location(c, name, bias_lat=snap.get('latitude'), bias_lon=snap.get('longitude'))
+                    return self.send_json({'ok': True, 'location': loc})
+
+                if url.path == '/automation/dry-run':
+                    rule_id = body.get('id')
+                    if rule_id:
+                        row = c.execute('SELECT * FROM automation_rules WHERE id=%s AND car_id=%s', (int(rule_id), car_id)).fetchone()
+                        if not row:
+                            return self.send_json({'error': '未找到规则'}, 404)
+                        ev = automation_engine.evaluate_rule(c, row, car_id, respect_cooldown=False)
+                        c.execute('INSERT INTO automation_runs(rule_id, car_id, trigger_source, matched, ok, detail, actions) VALUES(%s,%s,%s,%s,%s,%s,%s)', (row['id'], car_id, 'dry_run', ev['matched'], True, Jsonb(ev), Jsonb([])))
+                    else:
+                        car_row = c.execute('SELECT vin FROM cars WHERE id=%s', (car_id,)).fetchone()
+                        norm = automation_engine.normalize_rule(body.get('rule') or {}, vin=(car_row['vin'] if car_row else 'LRW3E7EU4TC072919'))
+                        ev = automation_engine.evaluate_rule(c, norm, car_id, respect_cooldown=False)
+                    return self.send_json({'ok': True, 'evaluation': ev})
+
+                if url.path == '/automation/save':
+                    car_row = c.execute('SELECT vin FROM cars WHERE id=%s', (car_id,)).fetchone()
+                    norm = automation_engine.normalize_rule(body.get('rule') or {}, vin=(car_row['vin'] if car_row else 'LRW3E7EU4TC072919'))
+                    status = str(body.get('status') or 'draft_review')
+                    if status not in ('draft_review', 'active', 'paused'):
+                        status = 'draft_review'
+                    rid = body.get('id')
+                    prompt = str(body.get('prompt') or '')[:400]
+                    designer = str(body.get('designer') or 'manual')[:40]
+                    if rid:
+                        row = c.execute(
+                            '''UPDATE automation_rules
+                               SET name=%s, description=%s, prompt=COALESCE(NULLIF(%s,''), prompt), rule_json=%s,
+                                   status=%s, designer=%s, ai_summary=%s, ai_notes=%s,
+                                   reviewed_at=CASE WHEN %s='active' THEN COALESCE(reviewed_at, now()) ELSE reviewed_at END,
+                                   updated_at=now()
+                               WHERE id=%s AND car_id=%s RETURNING *''',
+                            (norm['name'], norm['description'], prompt, Jsonb(norm), status, designer, norm['ai_summary'], norm['ai_notes'], status, int(rid), car_id),
+                        ).fetchone()
+                        if not row:
+                            return self.send_json({'error': '未找到规则'}, 404)
+                    else:
+                        row = c.execute(
+                            '''INSERT INTO automation_rules(car_id, name, description, prompt, rule_json, status, designer, ai_summary, ai_notes, reviewed_at)
+                               VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s, CASE WHEN %s='active' THEN now() ELSE NULL END)
+                               RETURNING *''',
+                            (car_id, norm['name'], norm['description'], prompt, Jsonb(norm), status, designer, norm['ai_summary'], norm['ai_notes'], status),
+                        ).fetchone()
+                    return self.send_json({'ok': True, 'rule_row': row})
+
+                if url.path == '/automation/status':
+                    rid = int(body.get('id') or 0)
+                    status = str(body.get('status') or 'paused')
+                    if status not in ('draft_review', 'active', 'paused'):
+                        return self.send_json({'error': '无效状态'}, 400)
+                    row = c.execute(
+                        '''UPDATE automation_rules
+                           SET status=%s, reviewed_at=CASE WHEN %s='active' THEN now() ELSE reviewed_at END, updated_at=now()
+                           WHERE id=%s AND car_id=%s RETURNING *''',
+                        (status, status, rid, car_id),
+                    ).fetchone()
+                    if not row:
+                        return self.send_json({'error': '未找到规则'}, 404)
+                    return self.send_json({'ok': True, 'rule_row': row})
+
+                if url.path == '/automation/delete':
+                    rid = int(body.get('id') or 0)
+                    row = c.execute('DELETE FROM automation_rules WHERE id=%s AND car_id=%s RETURNING id', (rid, car_id)).fetchone()
+                    if not row:
+                        return self.send_json({'error': '未找到规则'}, 404)
+                    return self.send_json({'ok': True, 'id': rid})
+
+                if url.path == '/automation/notify-save':
+                    automation_engine.ensure_automation_schema(c)
+                    saved = automation_engine.save_ntfy_settings(c, car_id, body.get('ntfy_url'), body.get('ntfy_enabled', True))
+                    return self.send_json({'ok': True, 'ntfy': saved})
+
+                if url.path == '/automation/notify-test':
+                    automation_engine.ensure_automation_schema(c)
+                    cfg = automation_engine.get_ntfy_settings(c, car_id)
+                    raw_url = body.get('ntfy_url')
+                    target_url = raw_url if (raw_url is not None and str(raw_url).strip()) else cfg.get('ntfy_url')
+                    norm_url = automation_engine.normalize_ntfy_url(target_url)
+                    snap = automation_engine.build_vehicle_snapshot(c, car_id)
+                    now_str = datetime.now(automation_engine.ZONE).strftime('%Y-%m-%d %H:%M:%S')
+                    msg = (
+                        f"这是一条来自 Tesla Journal 的测试通知。\n"
+                        f"时间：{now_str}\n"
+                        f"车辆状态：{snap.get('online_state', 'unknown')} · 车外 {snap.get('outside_temp', '—')}°C · 电量 {snap.get('battery_level', '—')}%"
+                    )
+                    ok, code, detail = automation_engine.send_ntfy_notification(
+                        norm_url,
+                        'Tesla Journal 自动化通知测试',
+                        msg,
+                        priority='default',
+                        tags=['bell', 'red_car'],
+                    )
+                    return self.send_json(
+                        {'ok': ok, 'status': code, 'ntfy_url': norm_url, 'message': '测试通知发送成功' if ok else f'发送失败：{detail}'},
+                        200 if ok else 502,
+                    )
 
                 if url.path == '/ai/chat/clear':
                     c.execute('DELETE FROM ai_chat_messages WHERE car_id=%s', (car_id,))
                     return self.send_json({'ok': True})
 
-                if url.path == '/ai/drive-name':
+                if url.path in ('/ai/drive-name', '/drive-name'):
                     drive_id = int(body.get('drive_id') or 0)
                     if drive_id <= 0:
                         raise ValueError('无效行程编号')
                     action = str(body.get('action') or 'set')
                     if action == 'auto':
                         res = auto_name_drive(c, car_id, drive_id, force=True)
-                        return self.send_json({**res, 'quota': query_quota()})
+                        return self.send_json(res)
                     name = str(body.get('name') or '').strip()[:80]
                     if name:
                         row = c.execute(
                             "UPDATE drives SET custom_name=%s, name_source='manual', name_matched_drive_id=NULL, name_updated_at=now() WHERE id=%s AND car_id=%s RETURNING id, custom_name, name_source",
                             (name, drive_id, car_id),
                         ).fetchone()
-                    else:
-                        row = c.execute(
-                            'UPDATE drives SET custom_name=NULL, name_source=NULL, name_matched_drive_id=NULL, name_updated_at=now() WHERE id=%s AND car_id=%s RETURNING id, custom_name, name_source',
-                            (drive_id, car_id),
-                        ).fetchone()
+                        if not row:
+                            raise ValueError('未找到该行程')
+                        reconciled = reconcile_unmatched(c, car_id)
+                        return self.send_json({'ok': True, **row, 'reconciled_count': len(reconciled)})
+                    row = c.execute(
+                        "UPDATE drives SET custom_name=NULL, name_source='manual_cleared', name_matched_drive_id=NULL, name_updated_at=now() WHERE id=%s AND car_id=%s RETURNING id, custom_name, name_source",
+                        (drive_id, car_id),
+                    ).fetchone()
                     if not row:
                         raise ValueError('未找到该行程')
                     return self.send_json({'ok': True, **row})

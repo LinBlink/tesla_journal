@@ -2,18 +2,22 @@ import * as THREE from './vendor/three/three.module.min.js';
 import { GLTFLoader } from './vendor/three/GLTFLoader.js';
 import { DRACOLoader } from './vendor/three/DRACOLoader.js';
 import { OrbitControls } from './vendor/three/OrbitControls.js';
-import { RoomEnvironment } from './vendor/three/RoomEnvironment.js';
 
 let cachedScenePromise = null;
+let cachedScene = null;
+let sharedEnvTex = null;
 let activeCleanup = null;
 let activeUpdater = null;
+let activeDemoSetter = null;
 let activePayload = null;
+let statsGetter = null;
 
 function isEnglish() {
   return typeof document !== 'undefined' && document.documentElement.lang === 'en';
 }
 
 function loadModel() {
+  if (cachedScene) return Promise.resolve(cachedScene);
   if (!cachedScenePromise) {
     cachedScenePromise = new Promise((resolve, reject) => {
       const draco = new DRACOLoader();
@@ -24,7 +28,8 @@ function loadModel() {
         '/model3-black.glb',
         (gltf) => {
           draco.dispose();
-          resolve(gltf.scene);
+          cachedScene = gltf.scene;
+          resolve(cachedScene);
         },
         undefined,
         (err) => {
@@ -38,72 +43,111 @@ function loadModel() {
   return cachedScenePromise;
 }
 
-function buildStudioEnvironment(pmrem) {
-  const envScene = new RoomEnvironment();
-  const geo = new THREE.PlaneGeometry(8.5, 1.3);
-  const mat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.45, 1.5, 1.62), side: THREE.DoubleSide });
-  const softbox = new THREE.Mesh(geo, mat);
-  softbox.position.set(0, 5.4, 0.25);
-  softbox.rotation.set(Math.PI / 2, 0, 0);
-  envScene.add(softbox);
+/**
+ * Lightweight studio equirectangular reflection texture (~32KB) replacing
+ * runtime RoomEnvironment + PMREMGenerator shader baking.
+ */
+function getLiteStudioEnv() {
+  if (sharedEnvTex) return sharedEnvTex;
+  const w = 128;
+  const h = 64;
+  const data = new Uint8Array(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    const v = y / (h - 1);
+    for (let x = 0; x < w; x++) {
+      const u = x / (w - 1);
+      // Dark showroom base with cool sapphire-slate pearl reflection tint (Diamond Black feel)
+      let r = 10 + v * 24;
+      let g = 13 + v * 28;
+      let b = 22 + v * 42;
 
-  const tex = pmrem.fromScene(envScene, 0.045).texture;
-  geo.dispose();
-  mat.dispose();
+      // Arched automotive light-tunnel softbox strips overhead (calibrated to avoid white glare blowout)
+      const strip1 = Math.exp(-Math.pow((v - 0.90) * 12.0, 2));
+      const strip2 = Math.exp(-Math.pow((v - 0.74) * 16.0, 2)) * (0.5 + 0.5 * Math.cos(u * Math.PI * 2));
+      const keyBoost = (strip1 * 165 + strip2 * 85);
+      r += keyBoost * 0.95;
+      g += keyBoost * 0.98;
+      b += keyBoost * 1.06;
+
+      // Horizon body-line reflection ribbon (reveals fender & door creases on black lacquer)
+      const horizon = Math.exp(-Math.pow((v - 0.50) * 18.0, 2));
+      const sideHighlight = 0.35 + 0.85 * (
+        Math.exp(-Math.pow((u - 0.16) * 8.0, 2)) +
+        Math.exp(-Math.pow((u - 0.42) * 8.0, 2)) +
+        Math.exp(-Math.pow((u - 0.76) * 8.0, 2))
+      );
+      r += horizon * sideHighlight * 58;
+      g += horizon * sideHighlight * 72;
+      b += horizon * sideHighlight * 104;
+
+      const idx = (y * w + x) * 4;
+      data[idx] = Math.min(255, Math.round(r));
+      data[idx + 1] = Math.min(255, Math.round(g));
+      data[idx + 2] = Math.min(255, Math.round(b));
+      data[idx + 3] = 255;
+    }
+  }
+  const tex = new THREE.DataTexture(data, w, h, THREE.RGBAFormat);
+  tex.mapping = THREE.EquirectangularReflectionMapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  sharedEnvTex = tex;
   return tex;
 }
 
 function createShowroomFloorTexture(accentHex = '#60a5fa') {
   const canvas = document.createElement('canvas');
-  canvas.width = 1024;
-  canvas.height = 1024;
+  canvas.width = 512;
+  canvas.height = 512;
   const ctx = canvas.getContext('2d');
-  const cx = 512;
-  const cy = 512;
+  const cx = 256;
+  const cy = 256;
 
-  ctx.clearRect(0, 0, 1024, 1024);
+  ctx.clearRect(0, 0, 512, 512);
 
-  const floorGrad = ctx.createRadialGradient(cx, cy, 40, cx, cy, 490);
-  floorGrad.addColorStop(0, 'rgba(42, 47, 56, 0.42)');
-  floorGrad.addColorStop(0.58, 'rgba(20, 23, 30, 0.28)');
+  const floorGrad = ctx.createRadialGradient(cx, cy, 20, cx, cy, 245);
+  floorGrad.addColorStop(0, 'rgba(46, 54, 68, 0.44)');
+  floorGrad.addColorStop(0.58, 'rgba(20, 24, 32, 0.26)');
   floorGrad.addColorStop(1, 'rgba(10, 12, 16, 0)');
   ctx.fillStyle = floorGrad;
-  ctx.fillRect(0, 0, 1024, 1024);
+  ctx.fillRect(0, 0, 512, 512);
 
   ctx.save();
   ctx.translate(cx, cy);
-  ctx.scale(0.45, 0.96);
-  const aoGrad = ctx.createRadialGradient(0, 0, 40, 0, 0, 380);
-  aoGrad.addColorStop(0, 'rgba(0, 0, 0, 0.78)');
+  ctx.scale(0.46, 0.96);
+  const aoGrad = ctx.createRadialGradient(0, 0, 20, 0, 0, 190);
+  aoGrad.addColorStop(0, 'rgba(0, 0, 0, 0.8)');
   aoGrad.addColorStop(0.62, 'rgba(0, 0, 0, 0.36)');
   aoGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
   ctx.fillStyle = aoGrad;
   ctx.beginPath();
-  ctx.arc(0, 0, 380, 0, Math.PI * 2);
+  ctx.arc(0, 0, 190, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 
   ctx.save();
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.13)';
-  ctx.lineWidth = 2;
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+  ctx.lineWidth = 1.2;
   ctx.beginPath();
-  ctx.arc(cx, cy, 426, 0, Math.PI * 2);
+  ctx.arc(cx, cy, 213, 0, Math.PI * 2);
   ctx.stroke();
 
   ctx.strokeStyle = accentHex;
-  ctx.globalAlpha = 0.32;
-  ctx.lineWidth = 2.5;
+  ctx.globalAlpha = 0.42;
+  ctx.lineWidth = 1.8;
   ctx.beginPath();
-  ctx.arc(cx, cy, 416, 0, Math.PI * 2);
+  ctx.arc(cx, cy, 207, 0, Math.PI * 2);
   ctx.stroke();
 
-  ctx.globalAlpha = 0.24;
+  ctx.globalAlpha = 0.22;
   ctx.strokeStyle = '#d6dce6';
-  for (let deg = 0; deg < 360; deg += 10) {
+  for (let deg = 0; deg < 360; deg += 15) {
     const rad = (deg * Math.PI) / 180;
-    const inner = deg % 30 === 0 ? 434 : 440;
-    const outer = 447;
-    ctx.lineWidth = deg % 30 === 0 ? 2.2 : 1.1;
+    const inner = deg % 45 === 0 ? 217 : 220;
+    const outer = 224;
+    ctx.lineWidth = deg % 45 === 0 ? 1.4 : 0.8;
     ctx.beginPath();
     ctx.moveTo(cx + Math.cos(rad) * inner, cy + Math.sin(rad) * inner);
     ctx.lineTo(cx + Math.cos(rad) * outer, cy + Math.sin(rad) * outer);
@@ -113,37 +157,212 @@ function createShowroomFloorTexture(accentHex = '#60a5fa') {
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
   return tex;
 }
 
 function applyStudioMaterials(root) {
   const disposable = [];
-  const lightMats = { head: [], tail: [], cabin: [] };
+  const lightMats = { head: [], fog: [], tail: [], brake: [], cabin: [], indicator: [], reverse: [] };
 
+  // Diamond Black ("星钻黑"): deep obsidian-indigo metallic base + balanced clearcoat sheen
   const bodyPaint = new THREE.MeshPhysicalMaterial({
-    color: 0x0e1117,
+    color: 0x090c14,
     metalness: 0.48,
-    roughness: 0.24,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.055,
-    reflectivity: 0.92,
-    envMapIntensity: 1.18,
-    side: THREE.DoubleSide,
+    roughness: 0.28,
+    clearcoat: 0.72,
+    clearcoatRoughness: 0.14,
+    reflectivity: 0.88,
+    envMapIntensity: 1.05,
+    side: THREE.FrontSide,
   });
-  const glassTint = new THREE.MeshPhysicalMaterial({
-    color: 0x0a0f18,
-    metalness: 0.08,
+  // Refresh / Star-Diamond Black satin chrome-delete exterior trim (window moldings, door handles, mirror arms)
+  const satinBlackTrim = new THREE.MeshStandardMaterial({
+    color: 0x151820,
+    metalness: 0.58,
+    roughness: 0.34,
+    envMapIntensity: 1.25,
+  });
+  const sillTrim = new THREE.MeshStandardMaterial({
+    color: 0x13161d,
+    metalness: 0.14,
+    roughness: 0.68,
+    envMapIntensity: 0.72,
+  });
+  const glassTint = new THREE.MeshStandardMaterial({
+    color: 0x0a1019,
+    metalness: 0.12,
     roughness: 0.05,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.03,
     transparent: true,
-    opacity: 0.68,
+    opacity: 0.54,
     depthWrite: false,
-    envMapIntensity: 1.55,
-    side: THREE.DoubleSide,
+    envMapIntensity: 1.45,
+    side: THREE.FrontSide,
   });
-  disposable.push(bodyPaint, glassTint);
+  const frontLensGlass = new THREE.MeshStandardMaterial({
+    color: 0xeaf2ff,
+    metalness: 0.08,
+    roughness: 0.04,
+    transparent: true,
+    opacity: 0.2,
+    depthWrite: false,
+    envMapIntensity: 1.5,
+  });
+  const tailLensRed = new THREE.MeshStandardMaterial({
+    color: 0xaa1118,
+    emissive: 0x660b10,
+    emissiveIntensity: 0.45,
+    metalness: 0.1,
+    roughness: 0.12,
+    transparent: true,
+    opacity: 0.78,
+    depthWrite: false,
+  });
+  const emblemChrome = new THREE.MeshStandardMaterial({
+    color: 0xcbd5e1,
+    metalness: 0.92,
+    roughness: 0.18,
+    envMapIntensity: 1.55,
+  });
+  // Gunmetal / dark metallic sport rims matching Diamond Black Model 3 aesthetic
+  const alloyMat = new THREE.MeshStandardMaterial({
+    color: 0x4b5362,
+    metalness: 0.86,
+    roughness: 0.24,
+    envMapIntensity: 1.35,
+  });
+  const barrelMat = new THREE.MeshStandardMaterial({
+    color: 0x1f242e,
+    metalness: 0.62,
+    roughness: 0.42,
+    envMapIntensity: 0.85,
+  });
+  const rotorMat = new THREE.MeshStandardMaterial({
+    color: 0xaab3c2,
+    metalness: 0.88,
+    roughness: 0.24,
+    envMapIntensity: 1.25,
+  });
+  const caliperMat = new THREE.MeshStandardMaterial({
+    color: 0xdc1e26,
+    metalness: 0.34,
+    roughness: 0.26,
+    envMapIntensity: 1.15,
+  });
+  const tireMat = new THREE.MeshStandardMaterial({
+    color: 0x1b1e24,
+    metalness: 0.04,
+    roughness: 0.88,
+    envMapIntensity: 0.48,
+  });
+
+  // Authentic All-Black Model 3 Interior (distinct dark tones so bolsters & trim read clearly without white wash)
+  const cabinBlackLeather = new THREE.MeshStandardMaterial({
+    color: 0x20242d,
+    metalness: 0.05,
+    roughness: 0.52,
+    envMapIntensity: 0.98,
+  });
+  const cabinHeadliner = new THREE.MeshStandardMaterial({
+    color: 0x1b1f27,
+    metalness: 0.03,
+    roughness: 0.78,
+    envMapIntensity: 0.78,
+  });
+  const cabinDoorSuede = new THREE.MeshStandardMaterial({
+    color: 0x262b35,
+    metalness: 0.06,
+    roughness: 0.66,
+    envMapIntensity: 0.88,
+  });
+  const cabinDashPlastic = new THREE.MeshStandardMaterial({
+    color: 0x161920,
+    metalness: 0.08,
+    roughness: 0.58,
+    envMapIntensity: 0.88,
+  });
+  const cabinCarpet = new THREE.MeshStandardMaterial({
+    color: 0x12141a,
+    metalness: 0.02,
+    roughness: 0.92,
+    envMapIntensity: 0.52,
+  });
+
+  // Calibrated exterior/interior lamps
+  const headLedMat = new THREE.MeshStandardMaterial({
+    color: 0xf4f8ff,
+    emissive: 0xe0f2fe,
+    emissiveIntensity: 1.35,
+    metalness: 0.1,
+    roughness: 0.15,
+  });
+  const fogLedMat = new THREE.MeshStandardMaterial({
+    color: 0xf8fafc,
+    emissive: 0xf1f5f9,
+    emissiveIntensity: 0.75,
+    metalness: 0.1,
+    roughness: 0.18,
+  });
+  const amberLedMat = new THREE.MeshStandardMaterial({
+    color: 0xff8c00,
+    emissive: 0xff6a00,
+    emissiveIntensity: 0.75,
+    metalness: 0.1,
+    roughness: 0.2,
+  });
+  const tailRedMat = new THREE.MeshStandardMaterial({
+    color: 0xd91820,
+    emissive: 0xd9141c,
+    emissiveIntensity: 1.45,
+    metalness: 0.1,
+    roughness: 0.18,
+  });
+  const brakeRedMat = new THREE.MeshStandardMaterial({
+    color: 0xef232a,
+    emissive: 0xef1f26,
+    emissiveIntensity: 1.25,
+    metalness: 0.1,
+    roughness: 0.18,
+  });
+  const reflectorRedMat = new THREE.MeshStandardMaterial({
+    color: 0xb91c1c,
+    emissive: 0x7f1d1d,
+    emissiveIntensity: 0.35,
+    metalness: 0.25,
+    roughness: 0.24,
+  });
+  const reverseWhiteMat = new THREE.MeshStandardMaterial({
+    color: 0xdbe3ee,
+    emissive: 0xe2e8f0,
+    emissiveIntensity: 0.12,
+    metalness: 0.15,
+    roughness: 0.2,
+  });
+  const lampChromeMat = new THREE.MeshStandardMaterial({
+    color: 0xd8e0ec,
+    metalness: 0.92,
+    roughness: 0.15,
+    envMapIntensity: 1.6,
+  });
+  const lampBlackHousing = new THREE.MeshStandardMaterial({
+    color: 0x10131a,
+    metalness: 0.25,
+    roughness: 0.4,
+    envMapIntensity: 0.85,
+  });
+
+  disposable.push(
+    bodyPaint, satinBlackTrim, sillTrim, glassTint, frontLensGlass, tailLensRed,
+    emblemChrome, alloyMat, barrelMat, rotorMat, caliperMat, tireMat,
+    cabinBlackLeather, cabinHeadliner, cabinDoorSuede, cabinDashPlastic, cabinCarpet,
+    headLedMat, fogLedMat, amberLedMat, tailRedMat, brakeRedMat, reflectorRedMat,
+    reverseWhiteMat, lampChromeMat, lampBlackHousing
+  );
+  lightMats.head.push(headLedMat);
+  lightMats.fog.push(fogLedMat);
+  lightMats.tail.push(tailRedMat, tailLensRed, reflectorRedMat);
+  lightMats.brake.push(brakeRedMat);
+  lightMats.indicator.push(amberLedMat);
+  lightMats.reverse.push(reverseWhiteMat);
 
   const matCache = new Map();
   const buildFromOriginal = (mat, key, factory) => {
@@ -155,116 +374,93 @@ function applyStudioMaterials(root) {
     return created;
   };
 
-  const swapMaterial = (mat) => {
+  const swapMaterial = (mat, meshName = '') => {
     if (!mat) return mat;
     const name = (mat.name || '').toLowerCase();
+    const mName = meshName.toLowerCase();
     const map = mat.map || null;
-    const emissiveMap = mat.emissiveMap || null;
-    const side = mat.side ?? THREE.DoubleSide;
 
+    // Exterior paint & matte rocker sills
+    if (name === 'primary.005' || name === 'primary.007') return sillTrim;
     if (name.startsWith('primary')) return bodyPaint;
     if (name.startsWith('glass')) return glassTint;
 
-    if (name === 'wheels.009' || name === 'wheels.005') {
-      return buildFromOriginal(mat, 'tire', () => new THREE.MeshStandardMaterial({
-        color: 0x2f333a,
-        map,
-        metalness: 0.04,
-        roughness: 0.88,
-        envMapIntensity: 0.45,
-        side,
-      }));
-    }
+    // Per-mesh Lamp Lenses & Emissive Bulbs (prevents shared tembus_red turning headlights red!)
+    if (mName.includes('tembus_depan')) return frontLensGlass;
+    if (name.startsWith('tembus_red')) return tailLensRed;
+    if (name.startsWith('indicator') || mName.includes('turn_indicat')) return amberLedMat;
+    if (name.startsWith('breaklight')) return brakeRedMat;
+    if (name.includes('rear_light')) return tailRedMat;
+    if (name.startsWith('light_pantulan') || name.startsWith('pantulans')) return reflectorRedMat;
+    if (name.startsWith('revlight')) return reverseWhiteMat;
+    if (mName.includes('chrome_foglight')) return headLedMat; // Upper eyebrow DRL inside headlight
+    if (name.startsWith('foglight')) return fogLedMat;
+    if (name.includes('front light') || name.startsWith('right_front_light')) return headLedMat;
+    if (name.startsWith('back_chrome_light') || name.startsWith('aluminium_light')) return lampChromeMat;
+    if (name.startsWith('black_lights') || name.startsWith('front_black')) return lampBlackHousing;
 
-    if (name.startsWith('wheels')) {
-      if (name === 'wheels.010') {
-        return buildFromOriginal(mat, 'rotor', () => new THREE.MeshStandardMaterial({
-          color: 0xadb5c2,
+    // Infotainment Screen & Subtle Switch Backlight
+    if (name.startsWith('lcds')) {
+      return buildFromOriginal(mat, 'lcd', () => {
+        const m = new THREE.MeshStandardMaterial({
+          color: 0xffffff,
           map,
-          metalness: 0.88,
-          roughness: 0.28,
-          envMapIntensity: 1.15,
-          side,
-        }));
-      }
-      return buildFromOriginal(mat, 'rim', () => new THREE.MeshPhysicalMaterial({
-        color: 0x5c6370,
-        map,
-        metalness: 0.78,
-        roughness: 0.28,
-        clearcoat: 0.35,
-        clearcoatRoughness: 0.25,
-        envMapIntensity: 1.2,
-        side,
-      }));
+          emissive: 0x60a5fa,
+          emissiveMap: mat.emissiveMap || map,
+          emissiveIntensity: 1.05,
+          roughness: 0.25,
+          metalness: 0.05,
+        });
+        lightMats.cabin.push(m);
+        return m;
+      });
+    }
+    if (name.startsWith('light_night') || name.startsWith('texture_buttons')) {
+      return buildFromOriginal(mat, 'cabin_glow', () => {
+        const m = new THREE.MeshStandardMaterial({
+          color: 0x94a3b8,
+          emissive: 0x38bdf8,
+          emissiveIntensity: 0.5,
+          roughness: 0.4,
+        });
+        lightMats.cabin.push(m);
+        return m;
+      });
     }
 
-    if (name.startsWith('hub_r')) {
-      return buildFromOriginal(mat, 'hub', () => new THREE.MeshStandardMaterial({
-        color: 0x9aa2b0,
-        map,
-        metalness: 0.82,
-        roughness: 0.32,
-        envMapIntensity: 1.1,
-        side,
-      }));
-    }
-
-    if (name.startsWith('satin_red')) {
-      return buildFromOriginal(mat, 'caliper', () => new THREE.MeshPhysicalMaterial({
-        color: 0xd91c24,
-        map,
-        metalness: 0.35,
-        roughness: 0.28,
-        clearcoat: 0.75,
-        clearcoatRoughness: 0.16,
-        envMapIntensity: 1.0,
-        side,
-      }));
-    }
-
+    // Metallic emblems & interior steering/console aluminum vs exterior Diamond Black trim
     if (name.startsWith('movsteer_1.0.002')) {
-      return buildFromOriginal(mat, 'blackout', () => new THREE.MeshPhysicalMaterial({
-        color: 0x3b4049,
-        map,
-        metalness: 0.76,
-        roughness: 0.28,
-        clearcoat: 0.25,
-        envMapIntensity: 1.15,
-        side,
-      }));
+      const isEmblemOrInterior =
+        mName.includes('chrome_bonnet') ||
+        mName.includes('chrome001') ||
+        mName.includes('movsteer_10') ||
+        mName.includes('aluminium');
+      return isEmblemOrInterior ? emblemChrome : satinBlackTrim;
+    }
+    if (name.startsWith('aluminium2') || name.startsWith('mirror_inside')) return emblemChrome;
+
+    // Authentic Black Interior Materials
+    if (name.startsWith('seat_leather')) return cabinBlackLeather;
+    if (name.startsWith('putih')) {
+      return mName.startsWith('door_') ? cabinDoorSuede : cabinHeadliner;
+    }
+    if (name.startsWith('door_lf')) return cabinDoorSuede;
+    if (name.startsWith('carpet')) return cabinCarpet;
+    if (name.startsWith('plastic') || name.startsWith('belt') || name.startsWith('movsteer_1.0.003') || name.startsWith('dvorright')) {
+      return cabinDashPlastic;
+    }
+    if (name.startsWith('chassis') || name.startsWith('hitam') || name.startsWith('just_black') || name.startsWith('suspensi')) {
+      return sillTrim;
     }
 
-    if (name.includes('front light') || name.startsWith('light_pantulan') || name.startsWith('pantulans')) {
-      mat.envMapIntensity = 1.25;
-      mat.side = side;
-      if (emissiveMap) lightMats.head.push(mat);
-      return mat;
-    }
-
-    if (name.includes('rear_light') || name.startsWith('tembus_red') || name.startsWith('breaklight')) {
-      mat.envMapIntensity = 1.15;
-      mat.side = side;
-      if (emissiveMap) lightMats.tail.push(mat);
-      return mat;
-    }
-
-    if (name.startsWith('lcds') || name.startsWith('light_night')) {
-      mat.side = side;
-      if (emissiveMap) lightMats.cabin.push(mat);
-      return mat;
-    }
-
-    if (name.startsWith('seat_leather') || name.startsWith('putih')) {
-      return buildFromOriginal(mat, 'interior', () => new THREE.MeshStandardMaterial({
-        color: 0x424753,
-        map,
-        roughness: 0.65,
-        metalness: 0.04,
-        envMapIntensity: 0.65,
-        side,
-      }));
-    }
+    // Wheels, Barrel, Rotors & Only Wheel Calipers Red
+    if (name === 'wheels.009' || name === 'wheels.005' || name === 'wheels.008') return tireMat;
+    if (name === 'wheels.007') return barrelMat;
+    if (name === 'wheels.010') return rotorMat;
+    if (name.startsWith('wheels')) return alloyMat;
+    if (name === 'hub_rb.001' || name === 'hub_rf.002') return caliperMat;
+    if (name.startsWith('hub_')) return emblemChrome;
+    if (name.startsWith('satin_red')) return cabinDashPlastic;
 
     mat.envMapIntensity = Math.min(mat.envMapIntensity ?? 1.0, 1.0);
     return mat;
@@ -275,14 +471,21 @@ function applyStudioMaterials(root) {
     const isGlass = Array.isArray(obj.material)
       ? obj.material.some((m) => (m?.name || '').toLowerCase().startsWith('glass'))
       : (obj.material?.name || '').toLowerCase().startsWith('glass');
-    obj.castShadow = !isGlass;
-    obj.receiveShadow = !isGlass;
-    if (isGlass) obj.renderOrder = 2;
+    const isFrontCover = obj.name.toLowerCase().includes('tembus_depan');
+    const isRearCover = !isFrontCover && (Array.isArray(obj.material)
+      ? obj.material.some((m) => (m?.name || '').toLowerCase().startsWith('tembus_red'))
+      : (obj.material?.name || '').toLowerCase().startsWith('tembus_red'));
+    const isInterior = Array.isArray(obj.material)
+      ? obj.material.some((m) => /seat_leather|putih|plastic|carpet|door_lf|lcds|belt/.test((m?.name || '').toLowerCase()))
+      : /seat_leather|putih|plastic|carpet|door_lf|lcds|belt/.test((obj.material?.name || '').toLowerCase());
+    obj.castShadow = !isGlass && !isFrontCover && !isRearCover && !isInterior;
+    obj.receiveShadow = false;
+    if (isGlass || isFrontCover || isRearCover) obj.renderOrder = 2;
 
     if (Array.isArray(obj.material)) {
-      obj.material = obj.material.map(swapMaterial);
+      obj.material = obj.material.map((m) => swapMaterial(m, obj.name));
     } else if (obj.material) {
-      obj.material = swapMaterial(obj.material);
+      obj.material = swapMaterial(obj.material, obj.name);
     }
   });
 
@@ -294,7 +497,7 @@ function normalizeCar(root) {
   const size = box.getSize(new THREE.Vector3());
   const center = box.getCenter(new THREE.Vector3());
   const maxDim = Math.max(size.x, size.y, size.z) || 1;
-  const scale = 5.15 / maxDim;
+  const scale = 5.05 / maxDim;
   root.scale.setScalar(scale);
   root.position.set(-center.x * scale, -box.min.y * scale, -center.z * scale);
   root.updateMatrixWorld(true);
@@ -303,8 +506,8 @@ function normalizeCar(root) {
 
 function createPlateTexture(text = 'MODEL 3') {
   const canvas = document.createElement('canvas');
-  canvas.width = 560;
-  canvas.height = 160;
+  canvas.width = 280;
+  canvas.height = 80;
   const ctx = canvas.getContext('2d');
   const grad = ctx.createLinearGradient(0, 0, 0, canvas.height);
   grad.addColorStop(0, '#f4fbf6');
@@ -314,28 +517,26 @@ function createPlateTexture(text = 'MODEL 3') {
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
   ctx.strokeStyle = '#15221a';
-  ctx.lineWidth = 8;
-  ctx.strokeRect(8, 8, canvas.width - 16, canvas.height - 16);
+  ctx.lineWidth = 4;
+  ctx.strokeRect(4, 4, canvas.width - 8, canvas.height - 8);
 
   ctx.fillStyle = '#0d1510';
-  ctx.font = 'bold 88px "SF Pro Display", "Segoe UI", Arial, sans-serif';
+  ctx.font = 'bold 42px "SF Pro Display", "Segoe UI", Arial, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(text, canvas.width / 2, canvas.height / 2 + 4);
+  ctx.fillText(text, canvas.width / 2, canvas.height / 2 + 2);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
   return tex;
 }
 
-function attachLicensePlates(root, scene, carBox) {
-  const tex = createPlateTexture('MODEL 3');
-  const plateMat = new THREE.MeshPhysicalMaterial({
+function attachLicensePlates(root, scene, carBox, badge = 'MODEL 3') {
+  const tex = createPlateTexture(badge || 'MODEL 3');
+  const plateMat = new THREE.MeshStandardMaterial({
     map: tex,
-    roughness: 0.34,
+    roughness: 0.36,
     metalness: 0.08,
-    clearcoat: 0.45,
     envMapIntensity: 0.85,
   });
   const backingMat = new THREE.MeshStandardMaterial({
@@ -391,143 +592,32 @@ function attachLicensePlates(root, scene, carBox) {
   return disposables;
 }
 
-function fmtNum(v, digits = 1) {
-  if (v == null || !Number.isFinite(Number(v))) return '—';
-  return Number(v).toLocaleString(isEnglish() ? 'en-US' : 'zh-CN', {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: digits,
-  });
-}
-
-function buildCalloutSpecs(payload) {
-  const en = isEnglish();
+function getTelemetryState(payload) {
   const s = payload?.summary || {};
   const p = s.latest || {};
   const t = s.telemetry || {};
   const vstate = s.state?.state || '';
-  const stateLabelMap = en
-    ? { online: 'Online', asleep: 'Asleep', offline: 'Offline', driving: 'Driving', charging: 'Charging', updating: 'Updating' }
-    : { online: '在线', asleep: '休眠中', offline: '离线', driving: '行驶中', charging: '充电中', updating: '更新中' };
-  const stateTxt = stateLabelMap[vstate] || (en ? 'Standby' : '待机');
-
-  const gear = t.gear ? (en ? `Gear ${t.gear}` : `${t.gear} 挡`) : stateTxt;
-  const speed = p.speed != null ? `${fmtNum(p.speed, 0)} km/h` : '0 km/h';
-  const power = p.power != null ? `${fmtNum(p.power, 0)} kW` : '';
-  const odo = p.odometer != null ? `${fmtNum(p.odometer, 1)} km` : '—';
-
-  const bat = p.battery_level != null ? `${fmtNum(p.battery_level, 0)}%` : '—';
-  const rng = p.rated_battery_range_km != null ? `${fmtNum(p.rated_battery_range_km, 0)} km` : '—';
-  const kwh = t.energy_remaining != null ? `${fmtNum(t.energy_remaining, 1)} kWh` : '';
-  const diff = t.brick_diff_mv != null ? (en ? `${fmtNum(t.brick_diff_mv, 0)}mV diff` : `压差 ${fmtNum(t.brick_diff_mv, 0)}mV`) : '';
-
-  const tin = p.inside_temp != null ? `${fmtNum(p.inside_temp, 1)}°C` : '—';
-  const tout = p.outside_temp != null ? `${fmtNum(p.outside_temp, 1)}°C` : '—';
-  const hvacOn = t.hvac_on ?? p.is_climate_on;
-  const mediaTitle = t.media?.title;
-  const mediaSub = mediaTitle
-    ? `♪ ${mediaTitle}${t.media?.artist ? ` · ${t.media.artist}` : ''}`
-    : (hvacOn == null
-      ? (en ? 'Climate —' : '温控 —')
-      : hvacOn
-        ? (en ? `HVAC On${t.driver_temp != null ? ` · ${fmtNum(t.driver_temp, 1)}°C` : ''}` : `空调开${t.driver_temp != null ? ` · ${fmtNum(t.driver_temp, 1)}°C` : ''}`)
-        : (en ? 'HVAC Off' : '空调已关'));
-
-  const fl = t.tpms_fl ?? p.tpms_pressure_fl;
-  const fr = t.tpms_fr ?? p.tpms_pressure_fr;
-  const rl = t.tpms_rl ?? p.tpms_pressure_rl;
-  const rr = t.tpms_rr ?? p.tpms_pressure_rr;
-  const tpmsText = [fl, fr, rl, rr].some((x) => x != null)
-    ? `${fmtNum(fl)}/${fmtNum(fr)} · ${fmtNum(rl)}/${fmtNum(rr)} bar`
-    : (en ? 'No TPMS reading' : '暂无胎压');
-
   const doors = t.doors || {};
-  const openDoors = [
-    ['df', en ? 'FL' : '主驾'],
-    ['pf', en ? 'FR' : '副驾'],
-    ['dr', en ? 'RL' : '左后'],
-    ['pr', en ? 'RR' : '右后'],
-    ['ft', en ? 'Frunk' : '前备箱'],
-    ['rt', en ? 'Trunk' : '后备箱'],
-  ].filter(([k]) => doors[k]).map(([, label]) => label);
-  const doorSummary = openDoors.length
-    ? (en ? `Open: ${openDoors.join(',')}` : `开: ${openDoors.join(',')}`)
-    : (en ? 'Doors closed' : '门窗关闭');
-  const lockTxt = t.locked === true ? (en ? 'Locked' : '已锁车') : t.locked === false ? (en ? 'Unlocked' : '未锁车') : stateTxt;
+  const hvacOn = Boolean(t.hvac_on ?? p.is_climate_on);
   const sentryOn = Boolean(t.sentry_mode);
-  const portTxt = t.charge_port_open
-    ? (en ? 'Port Open' : '充电口开')
-    : sentryOn
-      ? (en ? 'Sentry Active' : '哨兵警戒中')
-      : (en ? `Port Closed${t.charge_limit_soc != null ? ` · ${t.charge_limit_soc}%` : ''}` : `充电口关${t.charge_limit_soc != null ? ` · ${t.charge_limit_soc}%` : ''}`);
+  const isCharging = vstate === 'charging' || t.charging_state === 'Charging' || (p.power != null && Number(p.power) < 0 && !t.gear);
+  const isDriving = vstate === 'driving' || t.gear === 'D' || t.gear === 'R' || Number(p.speed || 0) > 0;
+  const isAsleep = vstate === 'asleep' || vstate === 'offline';
 
   let accent = '#60a5fa';
-  let auraColor = null;
-  if (vstate === 'charging') {
-    accent = '#34d399';
-    auraColor = '#34d399';
-  } else if (sentryOn) {
-    accent = '#e82127';
-    auraColor = '#e82127';
-  } else if (hvacOn) {
-    accent = (t.driver_temp != null && t.driver_temp >= 23) ? '#f59e0b' : '#38bdf8';
-    auraColor = accent;
-  } else if (vstate === 'driving') {
-    accent = '#e82127';
-    auraColor = '#e82127';
-  } else if (vstate === 'asleep' || vstate === 'offline') {
-    accent = '#94a3b8';
-  }
+  if (isCharging) accent = '#34d399';
+  else if (sentryOn) accent = '#e82127';
+  else if (hvacOn) accent = (t.driver_temp != null && Number(t.driver_temp) >= 23) ? '#f59e0b' : '#38bdf8';
+  else if (isDriving) accent = '#e82127';
+  else if (isAsleep) accent = '#94a3b8';
 
-  return {
-    accent,
-    auraColor,
-    doors,
-    isAsleep: vstate === 'asleep' || vstate === 'offline',
-    isCharging: vstate === 'charging',
-    isDriving: vstate === 'driving',
-    items: [
-      {
-        id: 'drive',
-        tone: vstate === 'driving' ? 'accent' : 'cool',
-        kicker: en ? 'DRIVE · MOTOR' : '动力 · 车速',
-        title: `${speed} · ${gear}${power ? ` · ${power}` : ''}`,
-        sub: en ? `Odometer ${odo}` : `总里程 ${odo}`,
-      },
-      {
-        id: 'cabin',
-        tone: hvacOn ? 'warm' : 'neutral',
-        kicker: en ? 'CABIN · MEDIA' : '座舱 · 媒体',
-        title: en ? `In ${tin} / Out ${tout}` : `内 ${tin} / 外 ${tout}`,
-        sub: mediaSub,
-      },
-      {
-        id: 'battery',
-        tone: vstate === 'charging' ? 'green' : 'neutral',
-        kicker: en ? 'PACK · CELLS' : '电池 · 电芯',
-        title: `${bat} · ${rng}`,
-        sub: [kwh, diff].filter(Boolean).join(' · ') || (en ? 'Pack ready' : '电池就绪'),
-      },
-      {
-        id: 'tpms',
-        tone: t.safety?.tpms_warn ? 'accent' : 'neutral',
-        kicker: en ? 'TPMS · TIRES' : '四轮胎压',
-        title: tpmsText,
-        sub: t.safety?.tpms_rcp_front ? (en ? `Rec ${t.safety.tpms_rcp_front} bar` : `建议 ${t.safety.tpms_rcp_front} bar`) : (en ? 'FL/FR · RL/RR' : '前轮 · 后轮'),
-      },
-      {
-        id: 'security',
-        tone: (openDoors.length || sentryOn) ? 'accent' : 'neutral',
-        kicker: en ? 'BODY · SECURITY' : '安防 · 门窗',
-        title: `${lockTxt} · ${doorSummary}`,
-        sub: portTxt,
-      },
-    ],
-  };
+  return { accent, doors, hvacOn, sentryOn, isCharging, isDriving, isAsleep };
 }
 
 export async function mountModel3(stage, payload = null) {
   if (!stage) return;
   if (payload) activePayload = payload;
+  const canvasHost = stage.querySelector('.model3-canvas-wrap') || stage;
   if (stage.dataset.mounted === '1') {
     if (activeUpdater) activeUpdater(activePayload);
     return;
@@ -539,43 +629,52 @@ export async function mountModel3(stage, payload = null) {
     activeCleanup = null;
   }
 
+  const width = canvasHost.clientWidth || stage.clientWidth || 640;
+  const height = canvasHost.clientHeight || stage.clientHeight || 360;
+  const compact = (window.innerWidth || width) <= 760;
+
   let renderer;
   try {
-    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+    renderer = new THREE.WebGLRenderer({
+      antialias: !compact,
+      alpha: true,
+      powerPreference: 'low-power',
+    });
   } catch {
     stage.classList.add('is-3d-error');
+    stage.dataset.mounted = '';
     return;
   }
 
-  const width = stage.clientWidth || 640;
-  const height = stage.clientHeight || 380;
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  const dpr = Math.min(window.devicePixelRatio || 1, compact ? 1.25 : 1.5);
+  renderer.setPixelRatio(dpr);
   renderer.setSize(width, height, false);
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.shadowMap.autoUpdate = false;
+  renderer.shadowMap.needsUpdate = true;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.08;
+  renderer.toneMappingExposure = 1.12;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
 
   const scene = new THREE.Scene();
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  const envTex = buildStudioEnvironment(pmrem);
-  scene.environment = envTex;
+  scene.environment = getLiteStudioEnv();
 
-  const camera = new THREE.PerspectiveCamera(32, width / height, 0.1, 60);
+  const camera = new THREE.PerspectiveCamera(32, width / Math.max(1, height), 0.1, 50);
+  // Default Front-Left 3/4 view showcases Model 3 Diamond Black nose, LED headlights, hood emblem & rims
   const getFraming = (w, h) => {
     const aspect = w / Math.max(1, h);
-    if (aspect < 1.1) {
+    if (aspect < 1.25) {
       return {
-        fov: 35,
-        cam: new THREE.Vector3(3.48, 1.34, 3.82),
-        target: new THREE.Vector3(0, 0.45, 0),
+        fov: 36,
+        cam: new THREE.Vector3(-4.75, 1.70, -5.15),
+        target: new THREE.Vector3(0, 0.40, 0),
       };
     }
     return {
       fov: 31,
-      cam: new THREE.Vector3(3.15, 1.05, 3.38),
-      target: new THREE.Vector3(0, 0.44, 0),
+      cam: new THREE.Vector3(-4.58, 1.60, -4.96),
+      target: new THREE.Vector3(0, 0.40, 0),
     };
   };
 
@@ -584,28 +683,37 @@ export async function mountModel3(stage, payload = null) {
   camera.position.copy(initialFrame.cam);
   camera.updateProjectionMatrix();
 
-  const keyLight = new THREE.DirectionalLight(0xfffdf8, 2.25);
-  keyLight.position.set(4.2, 6.8, 4.5);
+  const keyLight = new THREE.DirectionalLight(0xfffdf8, 2.45);
+  keyLight.position.set(-4.2, 6.8, -4.5);
   keyLight.castShadow = true;
-  keyLight.shadow.mapSize.set(1024, 1024);
-  keyLight.shadow.camera.near = 1.0;
-  keyLight.shadow.camera.far = 18.0;
-  keyLight.shadow.camera.left = -3.4;
-  keyLight.shadow.camera.right = 3.4;
-  keyLight.shadow.camera.top = 3.4;
-  keyLight.shadow.camera.bottom = -3.4;
-  keyLight.shadow.bias = -0.0005;
-  keyLight.shadow.radius = 4;
+  keyLight.shadow.mapSize.set(512, 512);
+  keyLight.shadow.camera.near = 1.2;
+  keyLight.shadow.camera.far = 17.0;
+  keyLight.shadow.camera.left = -3.3;
+  keyLight.shadow.camera.right = 3.3;
+  keyLight.shadow.camera.top = 3.3;
+  keyLight.shadow.camera.bottom = -3.3;
+  keyLight.shadow.bias = -0.0008;
   scene.add(keyLight);
 
-  const rimLight = new THREE.DirectionalLight(0xcfe0ff, 1.08);
-  rimLight.position.set(-4.6, 2.8, -4.2);
+  const rimLight = new THREE.DirectionalLight(0x9ec5ff, 1.55);
+  rimLight.position.set(4.8, 3.1, 4.4);
   scene.add(rimLight);
 
-  const fillLight = new THREE.HemisphereLight(0xe2ebf8, 0x12141a, 0.56);
+  const frontFillLight = new THREE.DirectionalLight(0xeef5ff, 0.58);
+  frontFillLight.position.set(-1.6, 1.9, -4.9);
+  scene.add(frontFillLight);
+
+  const fillLight = new THREE.HemisphereLight(0xdce8ff, 0x161922, 0.88);
   scene.add(fillLight);
 
-  const floorGeo = new THREE.PlaneGeometry(7.2, 7.2);
+  // Calibrated cabin light: reveals black leather bolsters & cockpit without brightening black seats into white/gray
+  const cabinLight = new THREE.PointLight(0xe8f1ff, 1.15, 2.4, 1.35);
+  cabinLight.position.set(0, 1.05, 0.05);
+  cabinLight.castShadow = false;
+  scene.add(cabinLight);
+
+  const floorGeo = new THREE.PlaneGeometry(7.0, 7.0);
   let floorTex = createShowroomFloorTexture('#60a5fa');
   const floorMat = new THREE.MeshBasicMaterial({ map: floorTex, transparent: true, depthWrite: false });
   const floor = new THREE.Mesh(floorGeo, floorMat);
@@ -613,21 +721,8 @@ export async function mountModel3(stage, payload = null) {
   floor.position.y = 0.002;
   scene.add(floor);
 
-  const auraGeo = new THREE.RingGeometry(2.86, 2.95, 72);
-  const auraMat = new THREE.MeshBasicMaterial({
-    color: 0xe82127,
-    side: THREE.DoubleSide,
-    transparent: true,
-    opacity: 0,
-    depthWrite: false,
-  });
-  const auraRing = new THREE.Mesh(auraGeo, auraMat);
-  auraRing.rotation.x = -Math.PI / 2;
-  auraRing.position.y = 0.004;
-  scene.add(auraRing);
-
-  const shadowGeo = new THREE.PlaneGeometry(7.2, 7.2);
-  const shadowMat = new THREE.ShadowMaterial({ opacity: 0.56 });
+  const shadowGeo = new THREE.PlaneGeometry(7.0, 7.0);
+  const shadowMat = new THREE.ShadowMaterial({ opacity: 0.48 });
   const shadowFloor = new THREE.Mesh(shadowGeo, shadowMat);
   shadowFloor.rotation.x = -Math.PI / 2;
   shadowFloor.position.y = 0.005;
@@ -637,89 +732,163 @@ export async function mountModel3(stage, payload = null) {
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.target.copy(initialFrame.target);
   controls.enableDamping = true;
-  controls.dampingFactor = 0.06;
+  controls.dampingFactor = 0.09;
   controls.enablePan = false;
-  controls.minDistance = 2.4;
-  controls.maxDistance = 6.8;
+  controls.autoRotate = false; // Zero-idle-FPS: spin only on user interaction
+  controls.minDistance = 2.8;
+  controls.maxDistance = 7.8;
   controls.minPolarAngle = 0.22;
   controls.maxPolarAngle = Math.PI * 0.482;
-  controls.autoRotate = true;
-  controls.autoRotateSpeed = 0.72;
   controls.update();
 
   let raf = 0;
   let disposed = false;
-  let showLabels = stage.dataset.labels !== 'off';
-  let demoDoorsOpen = false;
-  let auraEnabled = false;
+  let dirty = true;
+  let sceneReady = false;
+  let stageVisible = true;
+  let demoDoorsOpen = Boolean(activePayload?.demoDoors || stage.classList.contains('is-demo'));
   let liveDoors = {};
+  let resetGoal = null;
+  let renderCount = 0;
+  let lastFrameTime = performance.now();
+  const extraDisposables = [floorGeo, floorMat, shadowGeo, shadowMat];
+  let lightMatsRef = { head: [], fog: [], tail: [], brake: [], cabin: [], indicator: [], reverse: [] };
+  let hinges = null;
 
-  const svgNS = 'http://www.w3.org/2000/svg';
-  const overlaySvg = document.createElementNS(svgNS, 'svg');
-  overlaySvg.setAttribute('class', 'model3-leaders');
-  overlaySvg.setAttribute('aria-hidden', 'true');
-  const calloutLayer = document.createElement('div');
-  calloutLayer.className = 'model3-callouts';
+  const prevCamPos = camera.position.clone();
+  const prevTarget = controls.target.clone();
 
-  const demoBtn = stage.querySelector('[data-model-demo]');
-  const syncDemoBtn = () => {
-    if (demoBtn) {
-      demoBtn.textContent = isEnglish()
-        ? (demoDoorsOpen ? 'Close Doors' : 'Open Doors')
-        : (demoDoorsOpen ? '关闭车门' : '演示开门');
-      demoBtn.classList.toggle('is-active', demoDoorsOpen);
+  const renderFrame = (nowMs = performance.now()) => {
+    if (disposed || !sceneReady || !stageVisible || document.hidden) {
+      raf = 0;
+      return;
+    }
+    const dt = Math.min(0.1, Math.max(0.008, (nowMs - lastFrameTime) / 1000));
+    lastFrameTime = nowMs;
+    const doorAlpha = 1 - Math.exp(-8.5 * dt);
+
+    let keepGoing = false;
+
+    if (resetGoal) {
+      camera.position.lerp(resetGoal.cam, Math.min(1, dt * 10));
+      controls.target.lerp(resetGoal.target, Math.min(1, dt * 10));
+      if (
+        camera.position.distanceToSquared(resetGoal.cam) < 0.0005 &&
+        controls.target.distanceToSquared(resetGoal.target) < 0.0005
+      ) {
+        camera.position.copy(resetGoal.cam);
+        controls.target.copy(resetGoal.target);
+        resetGoal = null;
+      } else {
+        keepGoing = true;
+      }
+    }
+
+    controls.update();
+    if (
+      camera.position.distanceToSquared(prevCamPos) > 1e-6 ||
+      controls.target.distanceToSquared(prevTarget) > 1e-6
+    ) {
+      prevCamPos.copy(camera.position);
+      prevTarget.copy(controls.target);
+      keepGoing = true;
+    }
+
+    if (hinges) {
+      let anyDoorMoved = false;
+      for (const h of hinges) {
+        const wantOpen = demoDoorsOpen || Boolean(liveDoors[h.key]);
+        const goal = wantOpen ? h.target : 0;
+        const cur = h.obj.rotation[h.axis];
+        const diff = Math.abs(goal - cur);
+        if (diff > 0.004) {
+          h.obj.rotation[h.axis] = THREE.MathUtils.lerp(cur, goal, doorAlpha);
+          anyDoorMoved = true;
+          keepGoing = true;
+        } else if (cur !== goal) {
+          h.obj.rotation[h.axis] = goal;
+          anyDoorMoved = true;
+        }
+      }
+      if (anyDoorMoved) {
+        renderer.shadowMap.needsUpdate = true;
+      }
+    }
+
+    renderer.render(scene, camera);
+    renderCount += 1;
+    dirty = false;
+
+    if (keepGoing || dirty) {
+      raf = requestAnimationFrame(renderFrame);
+    } else {
+      raf = 0;
     }
   };
-  const onToggleDemo = () => {
-    demoDoorsOpen = !demoDoorsOpen;
-    syncDemoBtn();
-  };
-  if (demoBtn) demoBtn.addEventListener('click', onToggleDemo);
 
-  const labelsBtn = stage.querySelector('[data-model-labels]');
-  const syncLabelBtn = () => {
-    stage.classList.toggle('hide-labels', !showLabels);
-    stage.dataset.labels = showLabels ? 'on' : 'off';
-    if (labelsBtn) {
-      labelsBtn.textContent = isEnglish()
-        ? (showLabels ? 'Labels On' : 'Labels Off')
-        : (showLabels ? '标注开' : '标注关');
-      labelsBtn.classList.toggle('is-active', showLabels);
+  const invalidate = (updateShadow = false) => {
+    if (disposed) return;
+    dirty = true;
+    if (updateShadow) renderer.shadowMap.needsUpdate = true;
+    if (!raf && sceneReady && stageVisible && !document.hidden) {
+      lastFrameTime = performance.now();
+      raf = requestAnimationFrame(renderFrame);
     }
   };
-  const onToggleLabels = () => {
-    showLabels = !showLabels;
-    syncLabelBtn();
+
+  statsGetter = () => ({
+    idle: raf === 0,
+    rafPending: raf !== 0,
+    renderCount,
+    dpr,
+    shadowAutoUpdate: renderer.shadowMap.autoUpdate,
+  });
+
+  const onControlsChange = () => invalidate();
+  controls.addEventListener('change', onControlsChange);
+  controls.addEventListener('start', onControlsChange);
+
+  const onVisibility = () => {
+    if (!document.hidden && dirty) invalidate();
+    else if (document.hidden && raf) {
+      cancelAnimationFrame(raf);
+      raf = 0;
+    }
   };
-  if (labelsBtn) labelsBtn.addEventListener('click', onToggleLabels);
+  document.addEventListener('visibilitychange', onVisibility);
+
+  const io = typeof IntersectionObserver !== 'undefined'
+    ? new IntersectionObserver((entries) => {
+        const entry = entries[0];
+        stageVisible = entry ? entry.isIntersecting : true;
+        if (!stageVisible && raf) {
+          cancelAnimationFrame(raf);
+          raf = 0;
+        } else if (stageVisible && (dirty || !renderCount)) {
+          invalidate();
+        }
+      }, { threshold: 0.05 })
+    : null;
+  if (io) io.observe(stage);
 
   const resetBtn = stage.querySelector('[data-model-reset]');
   const onReset = () => {
-    const f = getFraming(stage.clientWidth || 640, stage.clientHeight || 380);
-    camera.fov = f.fov;
-    camera.position.copy(f.cam);
-    camera.updateProjectionMatrix();
-    controls.target.copy(f.target);
-    controls.autoRotate = true;
-    controls.update();
+    const f = getFraming(canvasHost.clientWidth || 640, canvasHost.clientHeight || 360);
+    if (Math.abs(camera.fov - f.fov) > 0.1) {
+      camera.fov = f.fov;
+      camera.updateProjectionMatrix();
+    }
+    resetGoal = { cam: f.cam.clone(), target: f.target.clone() };
+    invalidate();
   };
   if (resetBtn) resetBtn.addEventListener('click', onReset);
 
-  const onInteract = () => {
-    controls.autoRotate = false;
-  };
-  controls.addEventListener('start', onInteract);
-
-  const extraDisposables = [floorGeo, floorMat, auraGeo, auraMat, shadowGeo, shadowMat];
-  let lightMatsRef = { head: [], tail: [], cabin: [] };
-  let anchors = [];
-  let hinges = null;
-  let carCenterLocal = new THREE.Vector3(0, 0.48, 0);
-  const cardNodes = new Map();
-
   const applyPayloadToScene = (nextPayload) => {
     if (nextPayload) activePayload = nextPayload;
-    const spec = buildCalloutSpecs(activePayload);
+    if (typeof activePayload?.demoDoors === 'boolean') {
+      demoDoorsOpen = activePayload.demoDoors;
+    }
+    const spec = getTelemetryState(activePayload);
     liveDoors = spec.doors || {};
 
     if (floorMat.datasetAccent !== spec.accent) {
@@ -731,31 +900,35 @@ export async function mountModel3(stage, payload = null) {
       floorTex = newTex;
     }
 
-    auraEnabled = Boolean(spec.auraColor);
-    if (spec.auraColor) auraMat.color.set(spec.auraColor);
-
-    const headIntensity = spec.isDriving ? 1.4 : spec.isAsleep ? 0.25 : 0.9;
-    const tailIntensity = spec.isDriving ? 1.35 : spec.isCharging ? 1.15 : spec.isAsleep ? 0.25 : 0.9;
-    const cabinIntensity = spec.isAsleep ? 0.15 : 0.75;
+    const gear = activePayload?.summary?.telemetry?.gear || '';
+    const headIntensity = spec.isDriving ? 1.65 : spec.isAsleep ? 0.2 : 1.05;
+    const fogIntensity = spec.isDriving ? 1.0 : spec.isAsleep ? 0.1 : 0.45;
+    const tailIntensity = spec.isDriving ? 1.75 : spec.isCharging ? 1.55 : spec.isAsleep ? 0.25 : 1.15;
+    const brakeIntensity = spec.isDriving ? 1.45 : spec.isAsleep ? 0.15 : 0.55;
+    const cabinIntensity = spec.isAsleep ? 0.25 : 1.05;
+    const indicatorIntensity = spec.sentryOn ? 1.1 : spec.isAsleep ? 0.15 : 0.65;
+    const reverseIntensity = gear === 'R' ? 1.85 : 0.12;
     for (const m of lightMatsRef.head) m.emissiveIntensity = headIntensity;
+    for (const m of lightMatsRef.fog) m.emissiveIntensity = fogIntensity;
     for (const m of lightMatsRef.tail) m.emissiveIntensity = tailIntensity;
+    for (const m of lightMatsRef.brake) m.emissiveIntensity = brakeIntensity;
     for (const m of lightMatsRef.cabin) m.emissiveIntensity = cabinIntensity;
-
-    for (const item of spec.items) {
-      const entry = cardNodes.get(item.id);
-      if (!entry) continue;
-      entry.card.className = `model3-callout tone-${item.tone}`;
-      entry.kicker.textContent = item.kicker;
-      entry.title.textContent = item.title;
-      entry.sub.textContent = item.sub;
-    }
+    for (const m of lightMatsRef.indicator) m.emissiveIntensity = indicatorIntensity;
+    for (const m of lightMatsRef.reverse) m.emissiveIntensity = reverseIntensity;
+    cabinLight.intensity = spec.isAsleep ? 0.45 : demoDoorsOpen ? 1.55 : 1.15;
+    invalidate(true);
   };
   activeUpdater = applyPayloadToScene;
+  activeDemoSetter = (open) => {
+    demoDoorsOpen = Boolean(open);
+    cabinLight.intensity = demoDoorsOpen ? 1.55 : 1.15;
+    invalidate(true);
+  };
 
   const resize = () => {
     if (disposed || !stage.isConnected) return;
-    const w = stage.clientWidth;
-    const h = stage.clientHeight;
+    const w = canvasHost.clientWidth || stage.clientWidth;
+    const h = canvasHost.clientHeight || stage.clientHeight;
     if (!w || !h) return;
     const nextFraming = getFraming(w, h);
     if (Math.abs(camera.fov - nextFraming.fov) > 0.1) {
@@ -764,143 +937,36 @@ export async function mountModel3(stage, payload = null) {
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
     renderer.setSize(w, h, false);
-    overlaySvg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+    invalidate();
   };
 
   const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(resize) : null;
-  if (ro) ro.observe(stage);
+  if (ro) ro.observe(canvasHost);
 
   const cleanup = () => {
     if (disposed) return;
     disposed = true;
     activeUpdater = null;
+    activeDemoSetter = null;
+    statsGetter = null;
     cancelAnimationFrame(raf);
+    raf = 0;
     if (ro) ro.disconnect();
+    if (io) io.disconnect();
+    document.removeEventListener('visibilitychange', onVisibility);
     if (resetBtn) resetBtn.removeEventListener('click', onReset);
-    if (labelsBtn) labelsBtn.removeEventListener('click', onToggleLabels);
-    if (demoBtn) demoBtn.removeEventListener('click', onToggleDemo);
-    controls.removeEventListener('start', onInteract);
+    controls.removeEventListener('change', onControlsChange);
+    controls.removeEventListener('start', onControlsChange);
     controls.dispose();
-    overlaySvg.remove();
-    calloutLayer.remove();
     if (floorTex) floorTex.dispose();
     for (const d of extraDisposables) {
       try { d.dispose(); } catch {}
     }
-    envTex.dispose();
-    pmrem.dispose();
     renderer.dispose();
-    if (renderer.domElement.parentNode === stage) renderer.domElement.remove();
+    if (renderer.domElement.parentNode === canvasHost) renderer.domElement.remove();
     stage.dataset.mounted = '';
   };
   activeCleanup = cleanup;
-
-  const tmpAnchor = new THREE.Vector3();
-  const tmpTarget = new THREE.Vector3();
-  const tmpCenter = new THREE.Vector3();
-  const tmpCamDir = new THREE.Vector3();
-  const tmpRel = new THREE.Vector3();
-
-  const updateCallouts = () => {
-    if (!showLabels || !anchors.length) return;
-    const w = stage.clientWidth;
-    const h = stage.clientHeight;
-    if (!w || !h) return;
-
-    const compact = w < 560;
-    const padX = compact ? 8 : 14;
-    const padTop = compact ? 42 : 46;
-    const padBot = compact ? 8 : 12;
-
-    tmpCenter.copy(carCenterLocal).project(camera);
-    const carScreenX = (tmpCenter.x * 0.5 + 0.5) * w;
-    const carScreenY = (-tmpCenter.y * 0.5 + 0.5) * h;
-
-    const placed = [];
-    for (const a of anchors) {
-      const entry = cardNodes.get(a.id);
-      if (!entry) continue;
-
-      tmpAnchor.copy(a.pos).project(camera);
-      tmpTarget.copy(a.target).project(camera);
-
-      if (tmpAnchor.z > 1) {
-        entry.card.style.opacity = '0';
-        entry.line.setAttribute('opacity', '0');
-        entry.dot.setAttribute('opacity', '0');
-        continue;
-      }
-
-      const ax = (tmpAnchor.x * 0.5 + 0.5) * w;
-      const ay = (-tmpAnchor.y * 0.5 + 0.5) * h;
-
-      let tx = (tmpTarget.x * 0.5 + 0.5) * w;
-      let ty = (-tmpTarget.y * 0.5 + 0.5) * h;
-
-      const dx = tx - carScreenX;
-      const dy = ty - carScreenY;
-      const dLen = Math.hypot(dx, dy) || 1;
-      const minOut = compact ? Math.min(w * 0.34, 132) : Math.min(w * 0.36, 215);
-      if (dLen < minOut) {
-        tx = carScreenX + (dx / dLen) * minOut;
-        ty = carScreenY + (dy / dLen) * minOut;
-      }
-
-      const cw = entry.card.offsetWidth || (compact ? 124 : 156);
-      const ch = entry.card.offsetHeight || (compact ? 42 : 48);
-
-      const x = Math.max(padX, Math.min(w - cw - padX, tx - cw / 2));
-      const y = Math.max(padTop, Math.min(h - ch - padBot, ty - ch / 2));
-
-      tmpRel.copy(a.pos).sub(carCenterLocal).normalize();
-      tmpCamDir.copy(camera.position).sub(carCenterLocal).normalize();
-      const facing = tmpRel.dot(tmpCamDir);
-      const opacity = facing < -0.15 ? 0.68 : facing < 0.15 ? 0.86 : 1.0;
-
-      placed.push({ entry, ax, ay, x, y, cw, ch, opacity });
-    }
-
-    const gap = compact ? 5 : 8;
-    for (let pass = 0; pass < 2; pass++) {
-      for (let i = 0; i < placed.length; i++) {
-        for (let j = i + 1; j < placed.length; j++) {
-          const p = placed[i];
-          const q = placed[j];
-          const overlapX = Math.min(p.x + p.cw, q.x + q.cw) - Math.max(p.x, q.x);
-          const overlapY = Math.min(p.y + p.ch, q.y + q.ch) - Math.max(p.y, q.y);
-          if (overlapX > -4 && overlapY > -gap) {
-            const push = (overlapY + gap) * 0.55;
-            if (p.y <= q.y) {
-              p.y = Math.max(padTop, p.y - push);
-              q.y = Math.min(h - q.ch - padBot, q.y + push);
-            } else {
-              q.y = Math.max(padTop, q.y - push);
-              p.y = Math.min(h - p.ch - padBot, p.y + push);
-            }
-          }
-        }
-      }
-    }
-
-    for (const p of placed) {
-      p.entry.card.style.transform = `translate3d(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px, 0)`;
-      p.entry.card.style.opacity = String(p.opacity);
-
-      const cx = p.x + p.cw / 2;
-      const cy = p.y + p.ch / 2;
-      const lx = p.ax < p.x ? p.x : p.ax > p.x + p.cw ? p.x + p.cw : cx;
-      const ly = p.ay < p.y ? p.y : p.ay > p.y + p.ch ? p.y + p.ch : cy;
-
-      p.entry.line.setAttribute('x1', p.ax.toFixed(1));
-      p.entry.line.setAttribute('y1', p.ay.toFixed(1));
-      p.entry.line.setAttribute('x2', lx.toFixed(1));
-      p.entry.line.setAttribute('y2', ly.toFixed(1));
-      p.entry.line.setAttribute('opacity', String((p.opacity * 0.72).toFixed(2)));
-      p.entry.dot.setAttribute('cx', p.ax.toFixed(1));
-      p.entry.dot.setAttribute('cy', p.ay.toFixed(1));
-      p.entry.dot.setAttribute('opacity', String(p.opacity));
-    }
-  };
 
   try {
     const sourceScene = await loadModel();
@@ -915,10 +981,10 @@ export async function mountModel3(stage, payload = null) {
 
     const carBox = normalizeCar(car);
     scene.add(car);
-    const plateDisposables = attachLicensePlates(car, scene, carBox);
+    const badge = activePayload?.badge || 'MODEL 3';
+    const plateDisposables = attachLicensePlates(car, scene, carBox, badge);
     extraDisposables.push(...plateDisposables);
 
-    // Collect hinge nodes for live / interactive door & trunk opening animations
     hinges = [
       { key: 'ft', obj: car.getObjectByName('bonnet_dummy'), axis: 'x', target: 0.62 },
       { key: 'rt', obj: car.getObjectByName('boot_dummy'), axis: 'x', target: -0.78 },
@@ -928,96 +994,26 @@ export async function mountModel3(stage, payload = null) {
       { key: 'pr', obj: car.getObjectByName('door_rr_dummy'), axis: 'z', target: 0.72 },
     ].filter((h) => h.obj);
 
-    const csize = carBox.getSize(new THREE.Vector3());
-    const ccenter = carBox.getCenter(new THREE.Vector3());
-    carCenterLocal = ccenter.clone();
-
-    anchors = [
-      {
-        id: 'drive',
-        pos: new THREE.Vector3(ccenter.x, carBox.min.y + csize.y * 0.43, carBox.max.z - csize.z * 0.14),
-        target: new THREE.Vector3(ccenter.x + 0.12, carBox.min.y + csize.y * 0.85, carBox.max.z + 0.92),
-      },
-      {
-        id: 'cabin',
-        pos: new THREE.Vector3(ccenter.x, carBox.max.y - csize.y * 0.04, ccenter.z + csize.z * 0.02),
-        target: new THREE.Vector3(ccenter.x, carBox.max.y + 0.72, ccenter.z + 0.08),
-      },
-      {
-        id: 'battery',
-        pos: new THREE.Vector3(carBox.max.x - csize.x * 0.05, carBox.min.y + csize.y * 0.25, ccenter.z),
-        target: new THREE.Vector3(carBox.max.x + 0.96, carBox.min.y + csize.y * 0.42, ccenter.z),
-      },
-      {
-        id: 'tpms',
-        pos: new THREE.Vector3(carBox.min.x + csize.x * 0.05, carBox.min.y + csize.y * 0.24, carBox.max.z - csize.z * 0.22),
-        target: new THREE.Vector3(carBox.min.x - 0.92, carBox.min.y + csize.y * 0.36, carBox.max.z - csize.z * 0.12),
-      },
-      {
-        id: 'security',
-        pos: new THREE.Vector3(carBox.min.x + csize.x * 0.16, carBox.min.y + csize.y * 0.56, carBox.min.z + csize.z * 0.12),
-        target: new THREE.Vector3(carBox.min.x - 0.45, carBox.min.y + csize.y * 0.9, carBox.min.z - 0.82),
-      },
-    ];
-
-    for (const a of anchors) {
-      const line = document.createElementNS(svgNS, 'line');
-      line.setAttribute('class', 'model3-leader-line');
-      const dot = document.createElementNS(svgNS, 'circle');
-      dot.setAttribute('r', '3.5');
-      dot.setAttribute('class', 'model3-anchor-dot');
-      overlaySvg.appendChild(line);
-      overlaySvg.appendChild(dot);
-
-      const card = document.createElement('div');
-      card.className = 'model3-callout';
-      const kicker = document.createElement('span');
-      kicker.className = 'callout-kicker';
-      const title = document.createElement('strong');
-      title.className = 'callout-title';
-      const sub = document.createElement('small');
-      sub.className = 'callout-sub';
-      card.append(kicker, title, sub);
-      calloutLayer.appendChild(card);
-
-      cardNodes.set(a.id, { card, kicker, title, sub, line, dot });
-    }
-
     renderer.domElement.className = 'model3-canvas';
-    renderer.domElement.setAttribute('aria-label', isEnglish() ? 'Black Tesla Model 3 3D Model' : '黑色 Tesla Model 3 3D 模型');
-    stage.appendChild(renderer.domElement);
-    stage.appendChild(overlaySvg);
-    stage.appendChild(calloutLayer);
+    renderer.domElement.setAttribute('aria-label', isEnglish() ? 'Low-power Black Tesla Model 3 3D Model' : '黑色 Tesla Model 3 低功耗 3D 模型');
+    canvasHost.appendChild(renderer.domElement);
     stage.classList.add('is-3d-ready');
-    syncLabelBtn();
-    syncDemoBtn();
-    applyPayloadToScene(activePayload);
-    resize();
 
-    const tick = (nowMs = 0) => {
-      if (disposed || !stage.isConnected) {
-        cleanup();
-        return;
-      }
-      if (hinges) {
-        for (const h of hinges) {
-          const wantOpen = demoDoorsOpen || Boolean(liveDoors[h.key]);
-          const goal = wantOpen ? h.target : 0;
-          h.obj.rotation[h.axis] = THREE.MathUtils.lerp(h.obj.rotation[h.axis], goal, 0.11);
-        }
-      }
-      if (auraEnabled) {
-        const pulse = 0.22 + 0.24 * (0.5 + 0.5 * Math.sin(nowMs * 0.0032));
-        auraMat.opacity = pulse;
-      } else if (auraMat.opacity > 0.01) {
-        auraMat.opacity = THREE.MathUtils.lerp(auraMat.opacity, 0, 0.12);
-      }
-      controls.update();
-      renderer.render(scene, camera);
-      updateCallouts();
-      raf = requestAnimationFrame(tick);
-    };
-    tick();
+    applyPayloadToScene(activePayload);
+    for (const h of hinges) {
+      const wantOpen = demoDoorsOpen || Boolean(liveDoors[h.key]);
+      h.obj.rotation[h.axis] = wantOpen ? h.target : 0;
+    }
+    sceneReady = true;
+    resize();
+    if (raf) {
+      cancelAnimationFrame(raf);
+      raf = 0;
+    }
+    renderer.shadowMap.needsUpdate = true;
+    renderer.render(scene, camera);
+    renderCount += 1;
+    dirty = false;
   } catch {
     stage.classList.add('is-3d-error');
     cleanup();
@@ -1029,9 +1025,16 @@ window.updateModel3Telemetry = (payload) => {
   activePayload = payload;
   if (activeUpdater) activeUpdater(payload);
 };
+window.setModel3DemoDoors = (open) => {
+  if (activePayload) activePayload.demoDoors = Boolean(open);
+  if (activeDemoSetter) activeDemoSetter(open);
+};
 window.disposeModel3Viewer = () => {
   if (activeCleanup) {
     activeCleanup();
     activeCleanup = null;
   }
 };
+Object.defineProperty(window, '__model3Stats', {
+  get() { return statsGetter ? statsGetter() : null; },
+});

@@ -10,14 +10,17 @@ const fmt = (v,d=1) => v == null || !Number.isFinite(Number(v)) ? '—' : (d===0
 const when = (v,full=false) => v ? (full?fullDt:dt).format(new Date(v)) : '—';
 const day = date => new Date(date.getTime()+8*3600000).toISOString().slice(0,10);
 const stateNames={online:'在线',asleep:'休眠中',offline:'离线',driving:'行驶中',charging:'充电中',suspended:'暂停采集',updating:'更新中'};
-const icons={overview:'M3 3h6v6H3z M15 3h6v6h-6z M3 15h6v6H3z M15 15h6v6h-6z',assistant:'M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z M19 16l.9 2.1L22 19l-2.1.9L19 22l-.9-2.1L16 19l2.1-.9z',alerts:'M12 3L2 20h20L12 3z M12 9v5 M12 17v.1',drives:'M4 17h16l-1-7H5z M6 10l2-5h8l2 5 M7 17v3 M17 17v3 M7 13h1 M16 13h1',charging:'M13 2L5 14h6l-1 8 9-13h-6z',positions:'M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0z M15 10a3 3 0 1 1-6 0 3 3 0 0 1 6 0',states:'M3 12h4l3-7 4 14 3-7h4',updates:'M4 11a8 8 0 0 1 14-5l2 2 M20 3v5h-5 M20 13a8 8 0 0 1-14 5l-2-2 M4 21v-5h5',geofences:'M4 4h16v16H4z M4 12h16 M12 4v16',charges:'M4 4h10v16H4z M7 8h4 M7 12h4 M14 9h3l3 3v5a2 2 0 0 1-4 0v-3h-2',clock:'M12 8v5l3 2 M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0',energy:'M13 2L5 14h6l-1 8 9-13h-6z',distance:'M3 19l6-14 6 14 6-14 M6 12h6',info:'M12 11v6 M12 7v.1 M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0',download:'M12 3v12 M7 10l5 5 5-5 M4 16v5h16v-5',arrow:'M4 12h16 M14 6l6 6-6 6'};
+const icons={overview:'M3 3h6v6H3z M15 3h6v6h-6z M3 15h6v6H3z M15 15h6v6h-6z',control:'M12 3v3 M12 18v3 M5.6 5.6l2.1 2.1 M16.3 16.3l2.1 2.1 M3 12h3 M18 12h3 M5.6 18.4l2.1-2.1 M16.3 7.7l2.1-2.1 M12 12m-3.2 0a3.2 3.2 0 1 0 6.4 0a3.2 3.2 0 1 0-6.4 0',automation:'M4 6h5 M15 6h5 M9 6a2 2 0 1 0 4 0a2 2 0 1 0-4 0 M4 18h5 M15 18h5 M9 18a2 2 0 1 0 4 0a2 2 0 1 0-4 0 M12 8v8 M7 12h10',assistant:'M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z M19 16l.9 2.1L22 19l-2.1.9L19 22l-.9-2.1L16 19l2.1-.9z',alerts:'M12 3L2 20h20L12 3z M12 9v5 M12 17v.1',drives:'M4 17h16l-1-7H5z M6 10l2-5h8l2 5 M7 17v3 M17 17v3 M7 13h1 M16 13h1',charging:'M13 2L5 14h6l-1 8 9-13h-6z',positions:'M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0z M15 10a3 3 0 1 1-6 0 3 3 0 0 1 6 0',states:'M3 12h4l3-7 4 14 3-7h4',updates:'M4 11a8 8 0 0 1 14-5l2 2 M20 3v5h-5 M20 13a8 8 0 0 1-14 5l-2-2 M4 21v-5h5',geofences:'M4 4h16v16H4z M4 12h16 M12 4v16',charges:'M4 4h10v16H4z M7 8h4 M7 12h4 M14 9h3l3 3v5a2 2 0 0 1-4 0v-3h-2',clock:'M12 8v5l3 2 M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0',energy:'M13 2L5 14h6l-1 8 9-13h-6z',distance:'M3 19l6-14 6 14 6-14 M6 12h6',info:'M12 11v6 M12 7v.1 M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0',download:'M12 3v12 M7 10l5 5 5-5 M4 16v5h16v-5',arrow:'M4 12h16 M14 6l6 6-6 6'};
 const icon=name=>`<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${icons[name]||icons.info}"/></svg>`;
 const sections={
  overview:{name:'车辆总览',title:'车辆总览',description:'车辆状态、能量与行程，一目了然。'},
+ control:{name:'远程控制',title:'远程控制中心',description:'需输入控制密码解锁，集中管理门锁、空调、充电、影音、导航与系统设置。'},
+ automation:{name:'自动化',title:'AI 自动化中心',description:'需输入控制密码解锁，用自然语言让 AI 设计触发条件与控车流程，人工复核后定时自动执行。'},
  assistant:{name:'AI 助手',title:'AI 车务助手',description:'定时分析车辆状态、历史、行程与充电，支持随时提问。'},
  alerts:{name:'车辆告警',title:'车辆告警提示',description:'集中查看车辆上报的故障提示、驾驶事件与安全提醒。'},
- drives:{name:'行程记录',title:'行程记录',description:'回看每段行程的距离、时长、速度与沿途采样。',empty:'尚无行程记录',hint:'完成一次行驶后，这里会展示行程详情。',columns:[['id','编号'],['custom_name','行程名称'],['start_date','出发时间'],['start_location','出发地点'],['end_location','到达地点'],['distance','距离'],['duration_min','时长'],['speed_max','最高车速'],['end_date','状态']]},
+ drives:{name:'行程记录',title:'行程记录',description:'回看每段行程的距离、时长、速度与沿途采样。',empty:'尚无行程记录',hint:'完成一次行驶后，这里会展示行程详情。',columns:[['id','编号'],['custom_name','行程名称'],['drive_score','AI 评分'],['start_date','出发时间'],['start_location','出发地点'],['end_location','到达地点'],['distance','距离'],['rated_range_achievement','表显达成率'],['duration_min','时长'],['speed_max','最高车速'],['end_date','状态']]},
  charging:{name:'充电记录',title:'充电记录',description:'完整保留充电会话、电量变化、充入电量和费用。',empty:'尚无充电记录',hint:'开始充电后，这里会逐步记录充电会话。',columns:[['id','编号'],['start_date','开始时间'],['location','充电地点'],['battery_change','电量变化'],['charge_energy_added','充入电量'],['duration_min','时长'],['cost','费用'],['end_date','状态']]},
+ comfort:{name:'空调与副耗电',title:'空调与副耗电',description:'查看空调、座椅和其他舒适设备的使用记录与估算能耗。'},
  positions:{name:'历史采样',title:'历史采样',description:'逐次查看电量、位置、里程、温度、胎压等全部已保存字段。',empty:'尚无采样记录',hint:'TeslaMate 取得车辆数据后，采样记录会自动出现。',columns:[['id','编号'],['date','采样时间'],['battery_level','电量'],['odometer','累计里程'],['speed','车速'],['power','功率'],['outside_temp','车外温度'],['latitude','坐标']]},
  charges:{name:'充电采样',title:'充电采样',description:'逐次查看充电功率、电压、电流、电量和充电桩信息。',empty:'尚无充电采样',hint:'车辆充电时，TeslaMate 会在此保存过程采样。',columns:[['id','编号'],['date','采样时间'],['charging_process_id','充电会话'],['battery_level','电量'],['charge_energy_added','累计充入'],['charger_power','充电功率'],['charger_voltage','电压'],['charger_actual_current','电流']]},
  states:{name:'状态时间线',title:'车辆状态',description:'查看车辆在线、休眠、离线等状态的起止时间。',empty:'尚无状态记录',hint:'车辆状态发生变化后，会在这里留下记录。',columns:[['id','编号'],['state','车辆状态'],['start_date','开始时间'],['end_date','结束时间'],['state_duration','持续时长']]},
@@ -26,32 +29,16 @@ const sections={
  payback:{name:'回本测算',title:'车辆回本测算',description:'以 35 万元总成本、每公里 1.5 元折算的回本进度与明细。'},
  listening:{name:'听歌历史',title:'车机听歌历史',description:'回看车机播放曲目、歌手、音源与轨迹关联记录。'}
 };
-const state={cars:[],labels:{},car:null,view:'overview',page:1,size:25,q:'',from:'',to:'',metric:'battery_level',mapMode:'dark',routeDrive:'latest',routeView:'track',heatmap:null,batteryHealth:null,listeningData:null,listeningQuery:'',alertsExpanded:true,alertsFilter:'all',alertsQuery:'',demoDoors:false,hide2dLabels:false,tpmsVisible:{tpms_pressure_fl:true,tpms_pressure_fr:true,tpms_pressure_rl:true,tpms_pressure_rr:true,outside_temp:true},summary:null,series:{points:[],total:0},records:null,epoch:0,detailEpoch:0};
+const state={cars:[],labels:{},car:null,view:'overview',drivingHoursPeriod:'day',page:1,size:25,q:'',from:'',to:'',metric:'battery_level',mapMode:'dark',routeDrive:'latest',routeView:'track',heatmap:null,batteryHealth:null,listeningData:null,listeningQuery:'',alertsExpanded:true,alertsFilter:'all',alertsQuery:'',demoDoors:false,hide2dLabels:false,controlUnlocked:false,controlData:null,controlTab:'security',controlSeat:0,controlLastResult:null,controlOAuthState:'',controlOAuthUrl:'',autoData:null,autoDraft:null,autoDraftId:null,autoPrompt:'',autoDesigner:'',autoModel:'',autoDryRun:null,autoDesigning:false,tpmsVisible:{tpms_pressure_fl:true,tpms_pressure_fr:true,tpms_pressure_rl:true,tpms_pressure_rr:true,outside_temp:true},summary:null,series:{points:[],total:0},records:null,epoch:0,detailEpoch:0};
 let searchTimeout;
-const NAV_GROUPS=[
- {key:'overview',href:'#overview',views:['overview'],name:'车辆总览'},
- {key:'assistant',href:'#assistant',views:['assistant'],name:'AI 助手'},
- {key:'drives',href:'#drives',views:['drives','positions'],name:'行程轨迹',countKey:'drives'},
- {key:'charging',href:'#charging',views:['charging','charges'],name:'充电记录',countKey:'charging'},
- {key:'alerts',href:'#alerts',views:['alerts'],name:'车辆告警',alertCount:true},
- {key:'data',href:'#payback',views:['payback','listening','data','updates','states','geofences'],name:'更多'}
-];
-const SUB_TAB_GROUPS=[
- {views:['drives','positions'],tabs:[['drives','行程记录'],['positions','轨迹地图与采样']]},
- {views:['charging','charges'],tabs:[['charging','充电记录'],['charges','充电过程采样']]},
- {views:['payback','listening','data','updates','states','geofences'],tabs:[['payback','回本测算'],['listening','听歌历史'],['data','车辆档案与数据'],['updates','OTA 更新与日志'],['states','状态时间线'],['geofences','地理围栏']]}
-];
-function renderSubTabs(view){
- const grp=SUB_TAB_GROUPS.find(g=>g.views.includes(view));
- if(!grp)return '';
- return `<div class="subtabs" role="tablist">${grp.tabs.map(([k,lbl])=>`<a href="#${k}" class="subtab ${view===k?'active':''}" role="tab" aria-selected="${view===k?'true':'false'}">${lbl}</a>`).join('')}</div>`;
-}
+const NAV_GROUPS=Journal.groups;
+const renderSubTabs=Journal.tabs;
 const metricDefs={battery_level:{name:'电量',unit:'%',color:'#e82127'},rated_battery_range_km:{name:'额定续航',unit:'km',color:'#686d74'},outside_temp:{name:'车外温度',unit:'°C',color:'#9a9ea4'},inside_temp:{name:'车内温度',unit:'°C',color:'#9a9ea4'},speed:{name:'车速',unit:'km/h',color:'#363b43'},power:{name:'功率',unit:'kW',color:'#b2b5ba'},odometer:{name:'累计里程',unit:'km',color:'#363b43'},charger_power:{name:'充电功率',unit:'kW',color:'#e82127',decimals:1},charge_energy_added:{name:'累计充入',unit:'kWh',color:'#34d399',decimals:2},charger_voltage:{name:'充电电压',unit:'V',color:'#38bdf8',decimals:0},charger_actual_current:{name:'充电电流',unit:'A',color:'#f59e0b',decimals:1}};
 
 async function api(path,options={}){
  const r=await fetch(path,{...options,headers:{'Content-Type':'application/json',...(options.headers||{})}});
  let data;try{data=await r.json();}catch{throw new Error('服务响应异常，请稍后重试');}
- if(!r.ok){if(r.status===401 && !path.endsWith('/login'))showLogin();throw new Error(data.error||'数据读取失败');}return data;
+ if(!r.ok){if(r.status===401 && !path.endsWith('/login'))showLogin();throw new Error(data.message||data.error||'数据读取失败');}return data;
 }
 function showLogin(){state.epoch++;$('#application').hidden=true;$('#login-screen').hidden=false;}
 function query(extra={}){const p=new URLSearchParams({car:String(state.car),...extra});if(state.from)p.set('from',state.from);if(state.to)p.set('to',state.to);return p.toString();}
@@ -66,12 +53,12 @@ function stateBadge(v){return `<span class="table-tag ${['online','charging','dr
 function updateNav(){
  document.querySelectorAll('[data-tab]').forEach(a=>{
   const t=a.dataset.tab;
-  const active=(t===state.view)||(t==='drives'&&state.view==='positions')||(t==='charging'&&state.view==='charges');
+  const active=Journal.groupOf(state.view)?.key===t;
   a.classList.toggle('active',active);
   if(active)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');
  });
- $('#mobile-more').classList.toggle('active',['alerts','positions','payback','listening','updates','states','geofences','data'].includes(state.view));
- const df=$('.date-filter');if(df)df.hidden=['assistant','alerts','updates','geofences','data'].includes(state.view);
+ $('#mobile-more').classList.toggle('active',['control','automation','health','life','data'].includes(Journal.groupOf(state.view)?.key));
+ const df=$('.date-filter');if(df)df.hidden=Journal.noDates.includes(state.view);
  $('#navigation').innerHTML=NAV_GROUPS.map(g=>{
   const active=g.views.includes(state.view);
   const count=g.alertCount?state.summary?.alerts_total:(g.countKey?state.summary?.counts?.[g.countKey]:null);
@@ -82,7 +69,7 @@ function setRange(){
  const range=$('#range-select').value;$('#custom-dates').hidden=range!=='custom';
  if(range==='custom'){state.from=$('#date-from').value;state.to=$('#date-to').value;}
  else if(range==='all'){state.from='';state.to='';}
- else{const now=new Date();state.to=day(now);state.from=day(new Date(now.getTime()-(Number(range)-1)*86400000));}
+ else{const now=new Date();state.to=day(now);state.from=Journal.quickRange(range,state.to);}
  state.page=1;
 }
 const chartPlots=new Map();
@@ -96,14 +83,44 @@ function chartMetrics(){
  const compact=typeof window.matchMedia==='function'&&window.matchMedia('(max-width: 760px)').matches;
  return {w:compact?360:740,h:220,pad:{l:48,r:23,t:23,b:32},ticks:compact?3:5};
 }
+function niceStepAxis(minVal,maxVal,{steps=[20],minFloor=0,minIntervals=2,maxIntervals=8,decimals=0}={}){
+ let step=steps[0];
+ for(const candidate of steps){
+  step=candidate;
+  const loTest=Math.max(minFloor,Math.floor(minVal/step+1e-9)*step);
+  const hiTest=Math.ceil(maxVal/step-1e-9)*step;
+  if(Math.round((hiTest-loTest)/step)<=maxIntervals)break;
+ }
+ let lo=Math.max(minFloor,Math.floor(minVal/step+1e-9)*step);
+ let hi=Math.ceil(maxVal/step-1e-9)*step;
+ if(hi<=lo)hi=lo+step;
+ while(Math.round((hi-lo)/step)<minIntervals){
+  if(lo-step>=minFloor-1e-9)lo=Math.max(minFloor,lo-step);
+  else hi+=step;
+ }
+ const count=Math.round((hi-lo)/step),scale=10**Math.max(decimals,2);
+ lo=Math.round(lo*scale)/scale;
+ hi=Math.round((lo+count*step)*scale)/scale;
+ const ticks=[];
+ for(let i=count;i>=0;i--)ticks.push(Math.round((lo+i*step)*scale)/scale);
+ return {lo,hi,yTicks:ticks,tickDec:decimals};
+}
+function chartAxis(metric,values,dec){
+ const minVal=Math.min(...values),maxVal=Math.max(...values);
+ if(metric==='speed')return niceStepAxis(minVal,maxVal,{steps:[20,40,50,100],minFloor:0,minIntervals:2,maxIntervals:8,decimals:0});
+ let lo=minVal,hi=maxVal;
+ if(metric==='battery_level'){lo=Math.max(0,Math.floor(lo/10)*10-10);hi=Math.min(100,Math.ceil(hi/10)*10+10);}
+ else{const delta=Math.max((hi-lo)*.2,metric.includes('temp')?2:1);lo-=delta;hi+=delta;}
+ if(hi===lo)hi=lo+1;
+ return {lo,hi,yTicks:Array.from({length:5},(_,i)=>hi-(hi-lo)*i/4),tickDec:dec};
+}
 function chart(points,metric,container='main-chart'){
  const def=metricDefs[metric]||metricDefs.battery_level;
  const data=points.filter(p=>p[metric]!=null && Number.isFinite(Number(p[metric]))).slice().sort((a,b)=>new Date(a.date)-new Date(b.date));
  if(!data.length){chartPlots.delete(container);return empty('尚无可绘制的数据','采集到这项数据后，趋势会自动出现。','states');}
  const {w,h,pad,ticks}=chartMetrics(),dec=def.decimals??1;
- const values=data.map(p=>Number(p[metric]));let lo=Math.min(...values),hi=Math.max(...values);
- if(metric==='battery_level'){lo=Math.max(0,Math.floor(lo/10)*10-10);hi=Math.min(100,Math.ceil(hi/10)*10+10);}else{const delta=Math.max((hi-lo)*.2,metric.includes('temp')?2:1);lo-=delta;hi+=delta;}
- if(hi===lo)hi=lo+1;
+ const values=data.map(p=>Number(p[metric]));
+ const {lo,hi,yTicks,tickDec}=chartAxis(metric,values,dec);
  const times=data.map(p=>new Date(p.date).getTime());let minT=times[0],maxT=times.at(-1);if(maxT===minT){minT-=1800000;maxT+=1800000;}
  const x=i=>pad.l+(times[i]-minT)/(maxT-minT)*(w-pad.l-pad.r);
  const y=i=>pad.t+(hi-values[i])/(hi-lo)*(h-pad.t-pad.b);
@@ -111,7 +128,7 @@ function chart(points,metric,container='main-chart'){
  chartPlots.set(container,{w,h,pad,metric,unit:def.unit,decimals:dec,points:plotPts});
  const line=plotPts.map((pt,i)=>`${i?'L':'M'}${pt.cx.toFixed(2)},${pt.cy.toFixed(2)}`).join(' ');
  const area=`${line} L${plotPts.at(-1).cx.toFixed(2)},${h-pad.b} L${plotPts[0].cx.toFixed(2)},${h-pad.b} Z`;
- let grid='';for(let i=0;i<5;i++){const yy=pad.t+(h-pad.t-pad.b)*i/4;grid+=`<line class="grid-line" x1="${pad.l}" y1="${yy}" x2="${w-pad.r}" y2="${yy}"/><text x="${pad.l-10}" y="${yy+3}" text-anchor="end">${fmt(hi-(hi-lo)*i/4,dec)}</text>`;}
+ let grid='';for(const val of yTicks){const yy=pad.t+(hi-val)/(hi-lo)*(h-pad.t-pad.b);grid+=`<line class="grid-line" x1="${pad.l}" y1="${yy.toFixed(2)}" x2="${w-pad.r}" y2="${yy.toFixed(2)}"/><text x="${pad.l-10}" y="${(yy+3).toFixed(2)}" text-anchor="end">${fmt(val,tickDec)}</text>`;}
  for(let i=0;i<ticks;i++){const xx=pad.l+(w-pad.l-pad.r)*i/(ticks-1);grid+=`<text x="${xx}" y="${h-8}" text-anchor="${i===0?'start':i===ticks-1?'end':'middle'}">${esc(when(new Date(minT+(maxT-minT)*i/(ticks-1))))}</text>`;}
  return `<div class="chart-wrap" id="${container}" data-metric="${esc(metric)}"><svg class="line-chart" viewBox="0 0 ${w} ${h}" role="img" aria-label="${def.name}随时间变化，共 ${data.length} 个展示点"><defs><linearGradient id="gradient-${container}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${def.color}" stop-opacity=".19"/><stop offset="1" stop-color="${def.color}" stop-opacity=".01"/></linearGradient></defs>${grid}<path d="${area}" fill="url(#gradient-${container})"/><path d="${line}" fill="none" stroke="${def.color}" stroke-width="2.2" stroke-linejoin="round"/><line class="chart-crosshair" x1="0" y1="${pad.t}" x2="0" y2="${h-pad.b}" style="display:none" hidden/>${plotPts.map((pt,i)=>`<circle cx="${pt.cx.toFixed(2)}" cy="${pt.cy.toFixed(2)}" r="${data.length<30?3:1.5}" fill="${def.color}"><title>${esc(when(pt.date,true))} · ${esc(fmt(pt.value,dec))} ${def.unit}</title></circle>`).join('')}<circle class="chart-focus" cx="0" cy="0" r="4.5" fill="${def.color}" stroke="#fff" stroke-width="2" style="display:none" hidden/></svg><div class="chart-tooltip" hidden></div></div>`;
 }
@@ -131,9 +148,7 @@ function tpmsChart(points,container='tpms-chart'){
  const w=base.w,h=base.h,ticks=base.ticks,pad={l:base.pad.l,r:hasTemp?(compact?40:46):base.pad.r,t:base.pad.t,b:base.pad.b};
  const allVals=[];
  for(const p of data)for(const t of tires)if(p[t.key]!=null&&Number.isFinite(Number(p[t.key])))allVals.push(Number(p[t.key]));
- let lo=Math.min(...allVals),hi=Math.max(...allVals);
- const delta=Math.max((hi-lo)*0.25,0.05);lo=Math.max(0,lo-delta);hi+=delta;
- if(hi===lo)hi=lo+0.1;
+ const {lo,hi,yTicks,tickDec}=niceStepAxis(Math.min(...allVals),Math.max(...allVals),{steps:[0.1,0.2,0.5,1],minFloor:0,minIntervals:3,maxIntervals:8,decimals:1});
  let loT=0,hiT=10;
  if(hasTemp){loT=Math.min(...tempVals);hiT=Math.max(...tempVals);const dt=Math.max((hiT-loT)*0.25,2);loT-=dt;hiT+=dt;if(hiT===loT)hiT=loT+2;}
  const times=data.map(p=>new Date(p.date).getTime());let minT=times[0],maxT=times.at(-1);if(maxT===minT){minT-=1800000;maxT+=1800000;}
@@ -147,7 +162,7 @@ function tpmsChart(points,container='tpms-chart'){
   return {cx,date:p.date,ys,vals};
  });
  chartPlots.set(container,{w,h,pad,hasTemp,tires,points:plotPts});
- let grid='';for(let i=0;i<5;i++){const yy=pad.t+(h-pad.t-pad.b)*i/4;grid+=`<line class="grid-line" x1="${pad.l}" y1="${yy}" x2="${w-pad.r}" y2="${yy}"/><text x="${pad.l-10}" y="${yy+3}" text-anchor="end">${fmt(hi-(hi-lo)*i/4,2)}</text>${hasTemp?`<text class="temp-axis-label" x="${w-pad.r+8}" y="${yy+3}" text-anchor="start">${fmt(hiT-(hiT-loT)*i/4,1)}°</text>`:''}`;}
+ let grid='';for(const val of yTicks){const yy=yVal(val);grid+=`<line class="grid-line" x1="${pad.l}" y1="${yy.toFixed(2)}" x2="${w-pad.r}" y2="${yy.toFixed(2)}"/><text x="${pad.l-10}" y="${(yy+3).toFixed(2)}" text-anchor="end">${fmt(val,tickDec)}</text>${hasTemp?`<text class="temp-axis-label" x="${w-pad.r+8}" y="${(yy+3).toFixed(2)}" text-anchor="start">${fmt(hiT-(hiT-loT)*(hi-val)/(hi-lo),1)}°</text>`:''}`;}
  for(let i=0;i<ticks;i++){const xx=pad.l+(w-pad.l-pad.r)*i/(ticks-1);grid+=`<text x="${xx}" y="${h-8}" text-anchor="${i===0?'start':i===ticks-1?'end':'middle'}">${esc(when(new Date(minT+(maxT-minT)*i/(ticks-1))))}</text>`;}
  const rcp=state.summary?.telemetry?.safety?.tpms_rcp_front||2.9;
  const refLine=(rcp>=lo&&rcp<=hi)?`<line class="tpms-ref-line" x1="${pad.l}" y1="${yVal(rcp).toFixed(2)}" x2="${w-pad.r}" y2="${yVal(rcp).toFixed(2)}"/><text class="tpms-ref-label" x="${w-pad.r-4}" y="${(yVal(rcp)-4).toFixed(2)}" text-anchor="end">建议 ${fmt(rcp,2)}</text>`:'';
@@ -180,77 +195,133 @@ function renderTpmsChartPanel(){
  return `<section class="panel chart-panel tpms-chart-panel"><div class="panel-head"><div><h2>四轮胎压与温度对照曲线</h2><p>点击标签可分别筛选显示的轮胎与温度</p></div><div class="tpms-legend" role="group" aria-label="选择显示轮胎">${tpmsTires.map(t=>{const on=vis[t.key]!==false;return `<button type="button" class="tpms-legend-btn ${on?'is-on':'is-off'}" data-tpms-toggle="${t.key}" aria-pressed="${on?'true':'false'}"><i style="background:${t.color}"></i>${t.label}</button>`;}).join('')}<button type="button" class="tpms-legend-btn is-temp ${tempOn?'is-on':'is-off'}" data-tpms-toggle="outside_temp" aria-pressed="${tempOn?'true':'false'}"><i style="background:#a78bfa"></i>车外温度</button>${activeCount<tpmsTires.length?`<button type="button" class="tpms-legend-reset" data-tpms-reset="all">全部四轮</button>`:''}</div></div><div id="tpms-trend-content">${tpmsChart(pts,'tpms-chart')}</div><div class="chart-caption"><span class="chart-legend"><i class="legend-dot tpms-dot"></i><span>冷态建议 ${fmt(rcp,2)} bar</span></span><span>共 ${fmt(total,0)} 条胎压采样${total>800?' · 图表抽样展示，表格保留全部':''}</span></div></section>`;
 }
 function renderVehicle2D(s,p,car){
+ const badge=esc(car?.journal_badge||'MODEL 3');
  const t=s.telemetry||{},vstate=s.state?.state,doors=t.doors||{},wins=t.windows||{},media=t.media||{},safety=t.safety||{};
  const demo=!!state.demoDoors;
- const dFL=!!(doors.df||demo),dFR=!!(doors.pf||demo),dRL=!!(doors.dr||demo),dRR=!!(doors.pr||demo),dFT=!!(doors.ft||demo),dRT=!!(doors.rt||demo);
+ const tFL=!!doors.df,tFR=!!doors.pf,tRL=!!doors.dr,tRR=!!doors.pr,tFT=!!doors.ft,tRT=!!doors.rt;
+ const dFL=tFL||demo,dFR=tFR||demo,dRL=tRL||demo,dRR=tRR||demo,dFT=tFT||demo,dRT=tRT||demo;
  const wFL=!!wins.fd,wFR=!!wins.fp,wRL=!!wins.rd,wRR=!!wins.rp;
  const hvacOn=t.hvac_on??p.is_climate_on,isCharging=vstate==='charging'||t.charging_state==='Charging'||(p.power!=null&&Number(p.power)<0&&!t.gear);
  const isDriving=vstate==='driving'||t.gear==='D'||t.gear==='R'||Number(p.speed||0)>0;
- const locked=t.locked===true&&!demo;
+ const tLocked=t.locked===true,locked=tLocked&&!demo;
  const fl=t.tpms_fl??p.tpms_pressure_fl,fr=t.tpms_fr??p.tpms_pressure_fr,rl=t.tpms_rl??p.tpms_pressure_rl,rr=t.tpms_rr??p.tpms_pressure_rr;
  const rcp=safety.tpms_rcp_front||2.9;
  const tpmsTone=v=>v!=null&&Math.abs(Number(v)-rcp)>=0.25?'#f59e0b':'#34d399';
  const openCount=[doors.df,doors.pf,doors.dr,doors.pr,doors.ft,doors.rt].filter(Boolean).length;
  const winCount=[wFL,wFR,wRL,wRR].filter(Boolean).length;
- const doorSummary=demo?'演示开启中':openCount?`${openCount} 处门盖开`:winCount?`${winCount} 扇窗未关`:'门窗全闭';
+ const closedDoorSummary=openCount?`${openCount} 处门盖开`:winCount?`${winCount} 扇窗未关`:'门窗全闭';
+ const doorSummary=demo?'演示开启中':closedDoorSummary;
  const hvacShort=hvacOn===true?(t.driver_temp!=null?`空调 ${fmt(t.driver_temp)}°C`:'空调已开启'):hvacOn===false?(p.inside_temp!=null?`车内 ${fmt(p.inside_temp)}°C`:'空调关闭'):'座舱待机';
  const packSub=t.brick_diff_mv!=null?`压差 ${fmt(t.brick_diff_mv,1)} mV`:t.sentry_mode?'哨兵守护中':(stateNames[vstate]||'待机');
  const rrSub=media.title?`♪ ${String(media.title).slice(0,9)}`:(t.gear?`${t.gear} 挡`:(stateNames[vstate]||'待机'));
  const rlSub=t.charge_port_open||isCharging?'充电口已开':locked?'已锁车':'未锁车';
  const auraStroke=isCharging?'#34d399':t.sentry_mode?'#e82127':hvacOn?'#38bdf8':'#475569';
- const calloutCard=(x,y,kicker,title,sub,stroke,ax,ay,cx,cy)=>`<g class="m2d-callout"><line class="m2d-leader" x1="${cx}" y1="${cy}" x2="${ax}" y2="${ay}"/><circle cx="${ax}" cy="${ay}" r="3.4" fill="#fff" stroke="${stroke}" stroke-width="2"/><rect x="${x}" y="${y}" width="144" height="58" rx="9" fill="rgba(14,17,22,0.88)" stroke="${stroke}" stroke-opacity="0.55" stroke-width="1"/><text x="${x+10}" y="${y+16}" class="m2d-kicker">${esc(kicker)}</text><text x="${x+10}" y="${y+34}" class="m2d-title">${esc(title)}</text><text x="${x+10}" y="${y+49}" class="m2d-sub">${esc(sub)}</text></g>`;
- const mirrorL=locked?'translate(2,4) rotate(22 214 130)':'';
- const mirrorR=locked?'translate(-2,4) rotate(-22 346 130)':'';
- const auraPulse=isCharging||t.sentry_mode?' m2d-pulse':'';
- return `<figure class="vehicle-photo"><div class="model3-stage is-2d${state.hide2dLabels?' hide-labels':''}" id="model3-stage"><div class="model3-hud"><span class="model3-badge">2D · MODEL 3</span><button type="button" class="model3-reset${demo?' is-active':''}" data-model-demo>${demo?'关闭车门':'演示开门'}</button><button type="button" class="model3-reset${state.hide2dLabels?'':' is-active'}" data-model-labels>${state.hide2dLabels?'标注关':'标注开'}</button></div><svg class="model2d-svg" viewBox="0 0 560 390" role="img" aria-label="Model 3 黑色 2D 俯视车辆状态图"><defs><linearGradient id="m2d-body" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#363c48"/><stop offset="45%" stop-color="#1a1d24"/><stop offset="100%" stop-color="#0b0d11"/></linearGradient><linearGradient id="m2d-glass" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#1e2a38"/><stop offset="55%" stop-color="#0f151f"/><stop offset="100%" stop-color="#182230"/></linearGradient><linearGradient id="m2d-ev" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#eefcf4"/><stop offset="100%" stop-color="#34c759"/></linearGradient><radialGradient id="m2d-floor" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="${auraStroke}" stop-opacity="0.22"/><stop offset="70%" stop-color="${auraStroke}" stop-opacity="0.06"/><stop offset="100%" stop-color="${auraStroke}" stop-opacity="0"/></radialGradient></defs>
- <ellipse cx="280" cy="196" rx="112" ry="172" fill="url(#m2d-floor)"/>
- <ellipse cx="280" cy="196" rx="88" ry="156" fill="none" stroke="${auraStroke}" stroke-opacity="${isCharging||t.sentry_mode||hvacOn?0.45:0.15}" stroke-width="1.4" stroke-dasharray="6 5" class="${auraPulse}"/>
- <g opacity="0.22" stroke="#475569" stroke-width="0.6"><line x1="172" y1="40" x2="172" y2="355"/><line x1="388" y1="40" x2="388" y2="355"/><line x1="172" y1="196" x2="388" y2="196"/></g>
+ const hvacTint=Number(t.driver_temp||22)>24?'#f59e0b':'#38bdf8';
+ const stageCls=['model3-stage','is-2d',state.hide2dLabels?'hide-labels':'',demo?'is-demo':'',isDriving?'is-driving':'',isCharging?'is-charging':'',hvacOn?'is-hvac':'',t.sentry_mode?'is-sentry':''].filter(Boolean).join(' ');
+ const calloutLeader=(ax,ay,cx,cy,stroke)=>`<g class="m2d-leader-group"><line class="m2d-leader" x1="${cx}" y1="${cy}" x2="${ax}" y2="${ay}"/><circle cx="${ax}" cy="${ay}" r="6.5" fill="${stroke}" fill-opacity="0.18" class="m2d-anchor"/><circle cx="${ax}" cy="${ay}" r="3.4" fill="#fff" stroke="${stroke}" stroke-width="2"/></g>`;
+ const calloutHtml=(slot,kicker,title,sub,stroke,subAttr='')=>`<article class="m2d-callout is-${slot}" data-slot="${slot}" style="--m2d-tone:${stroke}"><div class="m2d-kicker">${esc(kicker)}</div><div class="m2d-title">${esc(title)}</div><div class="m2d-sub"${subAttr}>${esc(sub)}</div></article>`;
+ const doorEl=(id,tOpen,open,x,y,h,ox,oy,deg)=>`<g class="m2d-door m2d-door-${id}${open?' is-open':''}" data-door="${id}" data-telemetry-open="${tOpen?1:0}" data-deg="${deg}" style="transform-origin:${ox}px ${oy}px;transform:${open?`rotate(${deg}deg)`:'rotate(0deg)'}"><rect x="${x}" y="${y}" width="7" height="${h}" rx="3" fill="${open?'#f59e0b':'#2b323d'}" stroke="${open?'#fbbf24':'#647084'}" stroke-width="1.1"/><rect x="${x+(id.endsWith('l')?1:4)}" y="${y+Math.round(h*0.58)}" width="2" height="10" rx="1" fill="#94a3b8" opacity="0.8"/></g>`;
+ const mirrorL=locked?'translate(2px,4px) rotate(22deg)':'translate(0px,0px) rotate(0deg)';
+ const mirrorR=locked?'translate(-2px,4px) rotate(-22deg)':'translate(0px,0px) rotate(0deg)';
+ return `<figure class="vehicle-photo"><div class="${stageCls}" id="model3-stage" data-locked-telemetry="${tLocked?1:0}" data-door-closed="${esc(closedDoorSummary)}"><div class="model3-hud"><span class="model3-badge">2D · ${badge}</span><button type="button" class="model3-reset${demo?' is-active':''}" data-model-demo>${demo?'关闭车门':'演示开门'}</button><button type="button" class="model3-reset${state.hide2dLabels?'':' is-active'}" data-model-labels>${state.hide2dLabels?'标注关':'标注开'}</button></div><div class="model2d-viewport"><svg class="model2d-svg" viewBox="0 0 560 390" role="img" aria-label="Model 3 黑色 2D 俯视车辆状态图"><defs><linearGradient id="m2d-body" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#3c4452"/><stop offset="35%" stop-color="#1c2029"/><stop offset="72%" stop-color="#101319"/><stop offset="100%" stop-color="#07090d"/></linearGradient><linearGradient id="m2d-body-edge" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#94a3b8" stop-opacity="0.7"/><stop offset="50%" stop-color="#475569" stop-opacity="0.35"/><stop offset="100%" stop-color="#64748b" stop-opacity="0.6"/></linearGradient><linearGradient id="m2d-glass" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#223142"/><stop offset="50%" stop-color="#0c131d"/><stop offset="100%" stop-color="#1b2838"/></linearGradient><linearGradient id="m2d-seat" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#2c3340"/><stop offset="100%" stop-color="#151922"/></linearGradient><linearGradient id="m2d-ev" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#eefcf4"/><stop offset="100%" stop-color="#34c759"/></linearGradient><radialGradient id="m2d-floor" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="${auraStroke}" stop-opacity="0.28"/><stop offset="65%" stop-color="${auraStroke}" stop-opacity="0.08"/><stop offset="100%" stop-color="${auraStroke}" stop-opacity="0"/></radialGradient><linearGradient id="m2d-headbeam" x1="0" y1="1" x2="0" y2="0"><stop offset="0%" stop-color="#e0f2fe" stop-opacity="0.45"/><stop offset="100%" stop-color="#e0f2fe" stop-opacity="0"/></linearGradient><linearGradient id="m2d-tailbeam" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#ef4444" stop-opacity="0.42"/><stop offset="100%" stop-color="#ef4444" stop-opacity="0"/></linearGradient><linearGradient id="m2d-sheen-grad" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#ffffff" stop-opacity="0"/><stop offset="48%" stop-color="#ffffff" stop-opacity="0.13"/><stop offset="54%" stop-color="#ffffff" stop-opacity="0"/><stop offset="100%" stop-color="#ffffff" stop-opacity="0"/></linearGradient><clipPath id="m2d-sheen-clip"><path d="M 232 48 C 254 41, 306 41, 328 48 C 340 54, 346 72, 346 95 C 349 108, 349 124, 345 135 L 345 244 C 349 258, 350 278, 345 296 C 343 320, 336 336, 324 341 C 304 347, 256 347, 236 341 C 224 336, 217 320, 215 296 C 210 278, 211 258, 215 244 L 215 135 C 211 124, 211 108, 214 95 C 214 72, 220 54, 232 48 Z"/></clipPath></defs>
+ <ellipse cx="280" cy="196" rx="116" ry="174" fill="url(#m2d-floor)" class="m2d-aura-glow"/>
+ <ellipse cx="280" cy="196" rx="94" ry="160" fill="none" stroke="${auraStroke}" stroke-opacity="${isCharging||t.sentry_mode||hvacOn?0.52:0.18}" stroke-width="1.5" stroke-dasharray="8 6" class="m2d-orbit-ring"/>
+ <g opacity="0.2" stroke="#475569" stroke-width="0.6"><line x1="170" y1="36" x2="170" y2="356"/><line x1="390" y1="36" x2="390" y2="356"/><line x1="170" y1="196" x2="390" y2="196"/></g>
+ ${isDriving?`<g class="m2d-road-flow" stroke="#38bdf8" stroke-opacity="0.35" stroke-width="1.6" stroke-linecap="round"><line x1="186" y1="26" x2="186" y2="366" stroke-dasharray="18 22"/><line x1="374" y1="26" x2="374" y2="366" stroke-dasharray="18 22"/></g>`:''}
+ ${(isCharging||t.charge_port_open)?`<g><path d="M 164 334 C 184 334, 194 310, 211 301" fill="none" stroke="#10b981" stroke-width="3" stroke-linecap="round" opacity="0.45"/><path d="M 164 334 C 184 334, 194 310, 211 301" fill="none" stroke="#6ee7b7" stroke-width="2" stroke-linecap="round" stroke-dasharray="6 8" class="m2d-charge-cable"/><circle cx="164" cy="334" r="3.5" fill="#34d399"/></g>`:''}
+ ${(isDriving||!locked)?`<g><polygon points="225,58 247,50 256,8 212,8" fill="url(#m2d-headbeam)"/><polygon points="335,58 313,50 304,8 348,8" fill="url(#m2d-headbeam)"/></g>`:''}
+ ${(isDriving||isCharging)?`<g><polygon points="224,334 252,340 258,380 214,380" fill="url(#m2d-tailbeam)"/><polygon points="336,334 308,340 302,380 346,380" fill="url(#m2d-tailbeam)"/></g>`:''}
  <g class="m2d-wheels">
-  <rect x="206" y="92" width="13" height="38" rx="4" fill="#101216" stroke="#39404d"/><rect x="215" y="103" width="3" height="16" rx="1" fill="#e82127"/>
-  <rect x="341" y="92" width="13" height="38" rx="4" fill="#101216" stroke="#39404d"/><rect x="342" y="103" width="3" height="16" rx="1" fill="#e82127"/>
-  <rect x="206" y="256" width="13" height="38" rx="4" fill="#101216" stroke="#39404d"/><rect x="215" y="267" width="3" height="16" rx="1" fill="#e82127"/>
-  <rect x="341" y="256" width="13" height="38" rx="4" fill="#101216" stroke="#39404d"/><rect x="342" y="267" width="3" height="16" rx="1" fill="#e82127"/>
+  <rect x="205" y="90" width="14" height="40" rx="5" fill="#0d1015" stroke="#475569" stroke-width="1"/><rect x="207" y="95" width="4" height="30" rx="2" fill="#1e2430"/><rect x="215" y="102" width="3.5" height="16" rx="1.2" fill="#e82127"/>
+  <rect x="341" y="90" width="14" height="40" rx="5" fill="#0d1015" stroke="#475569" stroke-width="1"/><rect x="349" y="95" width="4" height="30" rx="2" fill="#1e2430"/><rect x="341.5" y="102" width="3.5" height="16" rx="1.2" fill="#e82127"/>
+  <rect x="205" y="253" width="14" height="42" rx="5" fill="#0d1015" stroke="#475569" stroke-width="1"/><rect x="207" y="258" width="4" height="32" rx="2" fill="#1e2430"/><rect x="215" y="266" width="3.5" height="16" rx="1.2" fill="#e82127"/>
+  <rect x="341" y="253" width="14" height="42" rx="5" fill="#0d1015" stroke="#475569" stroke-width="1"/><rect x="349" y="258" width="4" height="32" rx="2" fill="#1e2430"/><rect x="341.5" y="266" width="3.5" height="16" rx="1.2" fill="#e82127"/>
  </g>
- ${dFL?`<path d="M 216 136 L 172 184 A 64 64 0 0 0 216 202 Z" fill="rgba(245,158,11,0.16)"/>`:''}
- ${dFR?`<path d="M 344 136 L 388 184 A 64 64 0 0 1 344 202 Z" fill="rgba(245,158,11,0.16)"/>`:''}
- ${dRL?`<path d="M 216 208 L 176 254 A 60 60 0 0 0 216 270 Z" fill="rgba(245,158,11,0.16)"/>`:''}
- ${dRR?`<path d="M 344 208 L 384 254 A 60 60 0 0 1 344 270 Z" fill="rgba(245,158,11,0.16)"/>`:''}
- <path d="M 232 52 C 254 44, 306 44, 328 52 C 340 58, 344 76, 344 102 L 344 292 C 344 318, 338 336, 325 340 C 304 345, 256 345, 235 340 C 222 336, 216 318, 216 292 L 216 102 C 216 76, 220 58, 232 52 Z" fill="url(#m2d-body)" stroke="#5b6373" stroke-width="1.4"/>
- <path d="M 244 62 L 252 104 M 316 62 L 308 104" stroke="#454c59" stroke-width="1" fill="none" opacity="0.7"/>
- ${dFT?`<path d="M 234 55 C 254 48, 306 48, 326 55 L 320 100 L 240 100 Z" fill="rgba(245,158,11,0.22)" stroke="#f59e0b" stroke-width="1.6"/>`:''}
- ${dRT?`<path d="M 236 296 L 324 296 L 320 336 C 300 341, 260 341, 240 336 Z" fill="rgba(245,158,11,0.22)" stroke="#f59e0b" stroke-width="1.6"/>`:''}
- <path d="M 238 105 C 258 99, 302 99, 322 105 L 328 144 C 298 139, 262 139, 232 144 Z" fill="url(#m2d-glass)" stroke="#3e4b5c" stroke-width="1"/>
- <rect x="234" y="148" width="92" height="96" rx="14" fill="url(#m2d-glass)" stroke="#364252" stroke-width="1"/>
- <path d="M 246 156 L 266 156 L 248 232 L 240 232 Z" fill="#ffffff" opacity="0.06"/>
- <path d="M 235 248 L 325 248 L 317 293 C 296 298, 264 298, 243 293 Z" fill="url(#m2d-glass)" stroke="#3e4b5c" stroke-width="1"/>
- ${hvacOn?`<ellipse cx="280" cy="196" rx="28" ry="40" fill="${Number(t.driver_temp||22)>24?'#f59e0b':'#38bdf8'}" opacity="0.16"/>`:''}
- <line x1="229" y1="150" x2="229" y2="198" stroke="${wFL?'#38bdf8':'#455061'}" stroke-width="${wFL?3:1.4}" stroke-linecap="round"/>
- <line x1="331" y1="150" x2="331" y2="198" stroke="${wFR?'#38bdf8':'#455061'}" stroke-width="${wFR?3:1.4}" stroke-linecap="round"/>
- <line x1="229" y1="206" x2="229" y2="254" stroke="${wRL?'#38bdf8':'#455061'}" stroke-width="${wRL?3:1.4}" stroke-linecap="round"/>
- <line x1="331" y1="206" x2="331" y2="254" stroke="${wRR?'#38bdf8':'#455061'}" stroke-width="${wRR?3:1.4}" stroke-linecap="round"/>
- <g class="m2d-door" style="transform-origin:216px 136px;transform:${dFL?'rotate(42deg)':'none'}"><path d="M 215 136 L 222 136 L 222 202 L 215 202 Z" fill="${dFL?'#f59e0b':'#2b313b'}" stroke="${dFL?'#fbbf24':'#5b6373'}"/></g>
- <g class="m2d-door" style="transform-origin:344px 136px;transform:${dFR?'rotate(-42deg)':'none'}"><path d="M 338 136 L 345 136 L 345 202 L 338 202 Z" fill="${dFR?'#f59e0b':'#2b313b'}" stroke="${dFR?'#fbbf24':'#5b6373'}"/></g>
- <g class="m2d-door" style="transform-origin:216px 208px;transform:${dRL?'rotate(38deg)':'none'}"><path d="M 215 208 L 222 208 L 222 268 L 215 268 Z" fill="${dRL?'#f59e0b':'#2b313b'}" stroke="${dRL?'#fbbf24':'#5b6373'}"/></g>
- <g class="m2d-door" style="transform-origin:344px 208px;transform:${dRR?'rotate(-38deg)':'none'}"><path d="M 338 208 L 345 208 L 345 268 L 338 268 Z" fill="${dRR?'#f59e0b':'#2b313b'}" stroke="${dRR?'#fbbf24':'#5b6373'}"/></g>
- <g transform="${mirrorL}"><path d="M 216 126 L 200 131 L 202 138 L 216 135 Z" fill="#232832" stroke="#5b6373"/></g>
- <g transform="${mirrorR}"><path d="M 344 126 L 360 131 L 358 138 L 344 135 Z" fill="#232832" stroke="#5b6373"/></g>
- <path d="M 225 66 C 228 56, 238 52, 248 52" fill="none" stroke="${isDriving||!locked?'#f8fafc':'#64748b'}" stroke-width="2.6" stroke-linecap="round"/>
- <path d="M 335 66 C 332 56, 322 52, 312 52" fill="none" stroke="${isDriving||!locked?'#f8fafc':'#64748b'}" stroke-width="2.6" stroke-linecap="round"/>
- <path d="M 224 328 C 227 336, 238 340, 250 340" fill="none" stroke="${isDriving||!locked||isCharging?'#ef4444':'#7f1d1d'}" stroke-width="2.8" stroke-linecap="round"/>
- <path d="M 336 328 C 333 336, 322 340, 310 340" fill="none" stroke="${isDriving||!locked||isCharging?'#ef4444':'#7f1d1d'}" stroke-width="2.8" stroke-linecap="round"/>
- <rect x="211" y="294" width="6" height="14" rx="2" fill="${t.charge_port_open||isCharging?'#34d399':'#2b313b'}" stroke="${t.charge_port_open||isCharging?'#6ee7b7':'#4b5563'}"/>
- ${t.sentry_mode?`<circle cx="280" cy="126" r="4" fill="#e82127"/><circle cx="280" cy="126" r="8" fill="none" stroke="#e82127" stroke-opacity="0.55" stroke-width="1.2" class="m2d-pulse"/>`:''}
- <g transform="translate(251,347)"><rect width="58" height="15" rx="3" fill="url(#m2d-ev)" stroke="#166534" stroke-width="0.8"/><text x="29" y="10.5" text-anchor="middle" font-size="8.2" font-weight="700" fill="#0f172a" font-family="ui-monospace,monospace">MODEL 3</text></g>
- <g class="model2d-labels">
-  ${calloutCard(12,52,'FL TPMS',`${fmt(fl,2)} bar`,`左前轮 · 建议 ${fmt(rcp,2)}`,tpmsTone(fl),206,110,156,81)}
-  ${calloutCard(12,166,'CABIN',hvacShort,doorSummary,hvacOn?'#38bdf8':'#94a3b8',238,195,156,195)}
-  ${calloutCard(12,280,'RL TPMS',`${fmt(rl,2)} bar`,`左后轮 · ${rlSub}`,tpmsTone(rl),206,275,156,309)}
-  ${calloutCard(404,52,'FR TPMS',`${fmt(fr,2)} bar`,`右前轮 · 建议 ${fmt(rcp,2)}`,tpmsTone(fr),354,110,404,81)}
-  ${calloutCard(404,166,'PACK',`${fmt(p.battery_level,0)}% · ${fmt(p.rated_battery_range_km,0)} km`,packSub,isCharging?'#34d399':'#e82127',322,195,404,195)}
-  ${calloutCard(404,280,'RR TPMS',`${fmt(rr,2)} bar`,`右后轮 · ${rrSub}`,tpmsTone(rr),354,275,404,309)}
+ <path class="m2d-door-arc${dFL?' is-open':''}" data-door-arc="fl" data-telemetry-open="${tFL?1:0}" d="M 216 136 L 170 183 A 65 65 0 0 0 216 202 Z" fill="rgba(245,158,11,0.18)"/>
+ <path class="m2d-door-arc${dFR?' is-open':''}" data-door-arc="fr" data-telemetry-open="${tFR?1:0}" d="M 344 136 L 390 183 A 65 65 0 0 1 344 202 Z" fill="rgba(245,158,11,0.18)"/>
+ <path class="m2d-door-arc${dRL?' is-open':''}" data-door-arc="rl" data-telemetry-open="${tRL?1:0}" d="M 216 208 L 175 253 A 60 60 0 0 0 216 268 Z" fill="rgba(245,158,11,0.18)"/>
+ <path class="m2d-door-arc${dRR?' is-open':''}" data-door-arc="rr" data-telemetry-open="${tRR?1:0}" d="M 344 208 L 385 253 A 60 60 0 0 1 344 268 Z" fill="rgba(245,158,11,0.18)"/>
+ <path d="M 232 48 C 254 41, 306 41, 328 48 C 340 54, 346 72, 346 95 C 349 108, 349 124, 345 135 L 345 244 C 349 258, 350 278, 345 296 C 343 320, 336 336, 324 341 C 304 347, 256 347, 236 341 C 224 336, 217 320, 215 296 C 210 278, 211 258, 215 244 L 215 135 C 211 124, 211 108, 214 95 C 214 72, 220 54, 232 48 Z" fill="url(#m2d-body)" stroke="url(#m2d-body-edge)" stroke-width="1.5"/>
+ <path d="M 244 45 Q 280 41 316 45" fill="none" stroke="#64748b" stroke-width="1" opacity="0.65"/>
+ <path d="M 240 56 C 244 74, 249 88, 252 103 M 320 56 C 316 74, 311 88, 308 103 M 224 114 L 222 292 M 336 114 L 338 292" stroke="#525b6b" stroke-width="1" fill="none" opacity="0.65"/>
+ <path d="M 238 331 Q 280 338 322 331" fill="none" stroke="#64748b" stroke-width="1.4" opacity="0.8"/>
+ <g clip-path="url(#m2d-sheen-clip)"><rect x="150" y="20" width="90" height="360" fill="url(#m2d-sheen-grad)" class="m2d-sheen"/></g>
+ <path class="m2d-hood${dFT?' is-open':''}" data-telemetry-open="${tFT?1:0}" d="M 234 53 C 254 46, 306 46, 326 53 L 320 99 L 240 99 Z" fill="rgba(245,158,11,0.22)" stroke="#f59e0b" stroke-width="1.6"/>
+ <path class="m2d-trunk${dRT?' is-open':''}" data-telemetry-open="${tRT?1:0}" d="M 236 297 L 324 297 L 320 336 C 300 341, 260 341, 240 336 Z" fill="rgba(245,158,11,0.22)" stroke="#f59e0b" stroke-width="1.6"/>
+ <path d="M 236 104 C 258 97, 302 97, 324 104 L 330 144 C 300 138, 260 138, 230 144 Z" fill="url(#m2d-glass)" stroke="#3e4b5c" stroke-width="1"/>
+ <rect x="232" y="147" width="96" height="98" rx="14" fill="url(#m2d-glass)" stroke="#364252" stroke-width="1"/>
+ <path d="M 234 249 L 326 249 L 318 294 C 296 300, 264 300, 242 294 Z" fill="url(#m2d-glass)" stroke="#3e4b5c" stroke-width="1"/>
+ <g class="m2d-cabin-interior" opacity="0.82">
+  <path d="M 235 144 Q 280 138 325 144" fill="none" stroke="#475569" stroke-width="1.5"/>
+  <circle cx="254" cy="147" r="7.5" fill="none" stroke="#94a3b8" stroke-width="1.6"/>
+  <rect x="272" y="146" width="16" height="10" rx="2" fill="#0f172a" stroke="#38bdf8" stroke-opacity="0.75" stroke-width="0.9"/>
+  <rect x="273" y="160" width="14" height="36" rx="4" fill="#171b24" stroke="#2d3544" stroke-width="0.8"/>
+  <rect x="242" y="159" width="24" height="33" rx="6" fill="url(#m2d-seat)" stroke="#cbd5e1" stroke-width="0.5" opacity="0.7"/>
+  <rect x="294" y="159" width="24" height="33" rx="6" fill="url(#m2d-seat)" stroke="#cbd5e1" stroke-width="0.5" opacity="0.7"/>
+  <rect x="241" y="205" width="78" height="32" rx="8" fill="url(#m2d-seat)" stroke="#cbd5e1" stroke-width="0.5" opacity="0.65"/>
+  <line x1="232" y1="199" x2="328" y2="199" stroke="#232a36" stroke-width="2.4"/>
  </g>
- </svg></div><figcaption>Model 3 黑色 2D 俯视状态图 · 实时同步门窗 / 胎压 / 空调与充电状态</figcaption></figure>`;
+ <path d="M 244 152 L 266 152 L 246 238 L 236 238 Z" fill="#ffffff" opacity="0.06"/>
+ ${hvacOn?`<g class="m2d-hvac-flow"><ellipse cx="280" cy="196" rx="30" ry="42" fill="${hvacTint}" opacity="0.16"/><path d="M 264 154 C 258 176, 260 202, 266 226 M 296 154 C 302 176, 300 202, 294 226" fill="none" stroke="${hvacTint}" stroke-width="1.6" stroke-linecap="round" stroke-dasharray="5 6" opacity="0.65"/></g>`:''}
+ <line x1="228" y1="149" x2="228" y2="197" stroke="${wFL?'#38bdf8':'#455061'}" stroke-width="${wFL?3:1.4}" stroke-linecap="round"/>
+ <line x1="332" y1="149" x2="332" y2="197" stroke="${wFR?'#38bdf8':'#455061'}" stroke-width="${wFR?3:1.4}" stroke-linecap="round"/>
+ <line x1="228" y1="205" x2="228" y2="253" stroke="${wRL?'#38bdf8':'#455061'}" stroke-width="${wRL?3:1.4}" stroke-linecap="round"/>
+ <line x1="332" y1="205" x2="332" y2="253" stroke="${wRR?'#38bdf8':'#455061'}" stroke-width="${wRR?3:1.4}" stroke-linecap="round"/>
+ ${doorEl('fl',tFL,dFL,214,136,66,216,136,42)}
+ ${doorEl('fr',tFR,dFR,339,136,66,344,136,-42)}
+ ${doorEl('rl',tRL,dRL,214,208,60,216,208,38)}
+ ${doorEl('rr',tRR,dRR,339,208,60,344,208,-38)}
+ <g class="m2d-mirror${locked?' is-folded':''}" data-side="l" style="transform-origin:214px 131px;transform:${mirrorL}"><path d="M 216 125 L 198 130 L 200 137 L 216 134 Z" fill="#232934" stroke="#647084" stroke-width="1"/></g>
+ <g class="m2d-mirror${locked?' is-folded':''}" data-side="r" style="transform-origin:346px 131px;transform:${mirrorR}"><path d="M 344 125 L 362 130 L 360 137 L 344 134 Z" fill="#232934" stroke="#647084" stroke-width="1"/></g>
+ <path d="M 224 64 C 228 54, 238 49, 249 49" fill="none" stroke="${isDriving||!locked?'#f8fafc':'#64748b'}" stroke-width="2.8" stroke-linecap="round"/>
+ <path d="M 336 64 C 332 54, 322 49, 311 49" fill="none" stroke="${isDriving||!locked?'#f8fafc':'#64748b'}" stroke-width="2.8" stroke-linecap="round"/>
+ <path d="M 223 327 C 227 336, 238 340, 251 340" fill="none" stroke="${isDriving||!locked||isCharging?'#ef4444':'#7f1d1d'}" stroke-width="3" stroke-linecap="round"/>
+ <path d="M 337 327 C 333 336, 322 340, 309 340" fill="none" stroke="${isDriving||!locked||isCharging?'#ef4444':'#7f1d1d'}" stroke-width="3" stroke-linecap="round"/>
+ <rect x="266" y="297" width="28" height="2.4" rx="1.2" fill="${isDriving?'#ef4444':'#7f1d1d'}"/>
+ <rect x="210" y="293" width="6" height="15" rx="2" fill="${t.charge_port_open||isCharging?'#34d399':'#2b313b'}" stroke="${t.charge_port_open||isCharging?'#6ee7b7':'#4b5563'}"/>
+ ${t.sentry_mode?`<circle cx="280" cy="126" r="4" fill="#e82127"/><circle cx="280" cy="126" r="9" fill="none" stroke="#e82127" stroke-opacity="0.6" stroke-width="1.3" class="m2d-pulse"/>`:''}
+ <g transform="translate(251,347)"><rect width="58" height="15" rx="3" fill="url(#m2d-ev)" stroke="#166534" stroke-width="0.8"/><text x="29" y="10.5" text-anchor="middle" font-size="8.2" font-weight="700" fill="#0f172a" font-family="ui-monospace,monospace">${badge}</text></g>
+ <g class="model2d-leaders">
+  ${calloutLeader(206,110,156,82,tpmsTone(fl))}
+  ${calloutLeader(238,195,156,195,hvacOn?'#38bdf8':'#94a3b8')}
+  ${calloutLeader(206,275,156,308,tpmsTone(rl))}
+  ${calloutLeader(354,110,404,82,tpmsTone(fr))}
+  ${calloutLeader(322,195,404,195,isCharging?'#34d399':'#e82127')}
+  ${calloutLeader(354,275,404,308,tpmsTone(rr))}
+ </g>
+ </svg></div><div class="model2d-labels">
+  ${calloutHtml('l1','FL TPMS',`${fmt(fl,2)} bar`,`左前轮 · 建议 ${fmt(rcp,2)}`,tpmsTone(fl))}
+  ${calloutHtml('r1','FR TPMS',`${fmt(fr,2)} bar`,`右前轮 · 建议 ${fmt(rcp,2)}`,tpmsTone(fr))}
+  ${calloutHtml('l2','CABIN',hvacShort,doorSummary,hvacOn?'#38bdf8':'#94a3b8',' data-cabin-doors')}
+  ${calloutHtml('r2','PACK',`${fmt(p.battery_level,0)}% · ${fmt(p.rated_battery_range_km,0)} km`,packSub,isCharging?'#34d399':'#e82127')}
+  ${calloutHtml('l3','RL TPMS',`${fmt(rl,2)} bar`,`左后轮 · ${rlSub}`,tpmsTone(rl))}
+  ${calloutHtml('r3','RR TPMS',`${fmt(rr,2)} bar`,`右后轮 · ${rrSub}`,tpmsTone(rr))}
+ </div></div><figcaption>Model 3 黑色 2D 俯视状态图 · 实时同步门窗 / 胎压 / 空调与充电状态${car?.journal_badge?" · "+badge:""}</figcaption></figure>`;
+}
+function toggleModel2dDemo(btn){
+ state.demoDoors=!state.demoDoors;
+ const demo=!!state.demoDoors;
+ const stage=document.getElementById('model3-stage');
+ if(!stage){if(state.view==='overview'&&state.summary)overview();return;}
+ stage.classList.toggle('is-demo',demo);
+ if(btn){btn.classList.toggle('is-active',demo);btn.textContent=demo?'关闭车门':'演示开门';}
+ stage.querySelectorAll('.m2d-door').forEach(el=>{
+  const open=el.dataset.telemetryOpen==='1'||demo;
+  const deg=Number(el.dataset.deg||0);
+  el.classList.toggle('is-open',open);
+  el.style.transform=open?`rotate(${deg}deg)`:'rotate(0deg)';
+ });
+ stage.querySelectorAll('.m2d-door-arc,.m2d-hood,.m2d-trunk').forEach(el=>{
+  el.classList.toggle('is-open',el.dataset.telemetryOpen==='1'||demo);
+ });
+ const locked=stage.dataset.lockedTelemetry==='1'&&!demo;
+ stage.querySelectorAll('.m2d-mirror').forEach(el=>{
+  el.classList.toggle('is-folded',locked);
+  if(el.dataset.side==='l')el.style.transform=locked?'translate(2px,4px) rotate(22deg)':'translate(0px,0px) rotate(0deg)';
+  else el.style.transform=locked?'translate(-2px,4px) rotate(-22deg)':'translate(0px,0px) rotate(0deg)';
+ });
+ const cabinSub=stage.querySelector('[data-cabin-doors]');
+ if(cabinSub)cabinSub.textContent=demo?'演示开启中':(stage.dataset.doorClosed||'门窗全闭');
 }
 function renderLatestVehiclePanel(s,p){
  const t=s.telemetry||{},vstate=s.state?.state,doors=t.doors||{},wins=t.windows||{},comfort=t.comfort||{},media=t.media||{},safety=t.safety||{};
@@ -320,6 +391,7 @@ function renderAlertsCharts(items,needsService){
  const topCodes=[...byCode.values()].sort((a,b)=>b.count-a.count).slice(0,6);
  const topMax=Math.max(1,...topCodes.map(c=>c.count));
  const sysColors={APP:'#e82127',DI:'#f59e0b',UI:'#38bdf8',GTW:'#34d399'};
+ const sysLabels={APP:'APP 辅助驾驶',DI:'DI 驱动',UI:'UI 中控',GTW:'GTW 网关',BMS:'BMS 电池',CP:'CP 充电',VCFRONT:'前车身',VCLEFT:'左车身',VCRIGHT:'右车身',VCSEC:'安防',ADSP:'音频'};
  const sysList=[...bySys.entries()].sort((a,b)=>b[1]-a[1]).slice(0,5);
  const sysTotal=items.length||1;
  return `<div class="alerts-charts-grid">
@@ -330,7 +402,7 @@ function renderAlertsCharts(items,needsService){
   <section class="panel alerts-chart-card">
    <div class="panel-head"><div><h2>高频告警 Top ${topCodes.length}</h2><p>按累计出现次数排序（点击可筛选）</p></div></div>
    <div class="alerts-rank-list">${topCodes.map(c=>`<button type="button" class="alerts-rank-row" data-alert-code="${esc(c.code)}"><div class="alerts-rank-meta"><span class="alerts-rank-label" title="${esc(c.label)}">${esc(c.label)}</span><strong>${fmt(c.count,0)} <small>次</small></strong></div><div class="alerts-rank-track"><span class="${c.warn?'is-warn':'is-info'}" style="width:${(c.count/topMax*100).toFixed(1)}%"></span></div></button>`).join('')}</div>
-   <div class="alerts-sys-strip"><span class="alerts-sys-title">系统模块分布</span><div class="alerts-sys-bar">${sysList.map(([k,n])=>`<span style="flex:${n};background:${sysColors[k]||'#a78bfa'}" title="${esc(k)}: ${n}"></span>`).join('')}</div><div class="alerts-sys-legend">${sysList.map(([k,n])=>`<span><i style="background:${sysColors[k]||'#a78bfa'}"></i>${esc(k)} ${fmt(n/sysTotal*100,0)}% (${fmt(n,0)})</span>`).join('')}</div></div>
+   <div class="alerts-sys-strip"><span class="alerts-sys-title">系统模块分布</span><div class="alerts-sys-bar">${sysList.map(([k,n])=>`<span style="flex:${n};background:${sysColors[k]||'#a78bfa'}" title="${esc(sysLabels[k]||k)}: ${n}"></span>`).join('')}</div><div class="alerts-sys-legend">${sysList.map(([k,n])=>`<span><i style="background:${sysColors[k]||'#a78bfa'}"></i>${esc(sysLabels[k]||k)} ${fmt(n/sysTotal*100,0)}% (${fmt(n,0)})</span>`).join('')}</div></div>
   </section>
  </div>`;
 }
@@ -361,9 +433,9 @@ function attachAlertsChartHover(container){
 function renderAlertsView(){
  const s=state.summary||{};
  const all=Array.isArray(s.alerts)?s.alerts:[];
- const critCodes=new Set(['APP_w009_aebFault','RCM2_a002_airbagsUnArmed','DI_a222_vdcDisabled','DI_a223_tractionControlDisabled','APP_w264_lssFault','EPBL_a245_serviceModeActive','EPBR_a245_serviceModeActive','CP_a004_proximityRationality','CP_a054_cableNotSecured']);
+ const critCodes=new Set(['APP_w009_aebFault','RCM2_a002_airbagsUnArmed','DI_a222_vdcDisabled','DI_a223_tractionControlDisabled','APP_w264_lssFault','EPBL_a245_serviceModeActive','EPBR_a245_serviceModeActive','CP_a004_proximityRationality','CP_a054_cableNotSecured','BMS_a063_SW_ChargePort_Fault','BMS_a167_SW_FC_Partial_Weld','CP_a164_latchRedisengageRequested','VCFRONT_a004_adaptiveHeadlightsUnavailable']);
  const needsService=a=>(a.audiences||[]).some(x=>String(x).toLowerCase().includes('service'))||critCodes.has(a.name||'');
- const audLabels={'service-fix':'需维修检查',service:'售后关注',customer:'车主提示'};
+ const audLabels={'service-fix':'需维修检查',servicefix:'需维修检查',service:'售后关注',customer:'车主提示'};
  const formatAud=a=>(a.audiences||[]).map(x=>audLabels[String(x).toLowerCase()]||x);
  const formatDur=a=>a.active?'当前触发中':a.duration_sec!=null?(a.duration_sec<60?`持续 ${fmt(a.duration_sec,0)} 秒`:`持续 ${duration(a.duration_sec/60)}`):(a.ended_at?'已恢复':'');
  const warnCount=all.filter(needsService).length;
@@ -375,13 +447,13 @@ function renderAlertsView(){
   if(!q)return true;
   return `${a.user_text||''} ${a.user_text_en||''} ${a.name||''} ${(a.audiences||[]).join(' ')} ${when(a.time,true)}`.toLowerCase().includes(q);
  });
- $('#view').innerHTML=`<div class="summary-pills"><div class="summary-pill">全部告警<strong>${fmt(all.length,0)} 条</strong></div><div class="summary-pill">需关注提示<strong>${fmt(warnCount,0)} 条</strong></div><div class="summary-pill">一般提醒<strong>${fmt(infoCount,0)} 条</strong></div></div>${renderAlertsCharts(items,needsService)}<section class="panel alerts-panel"><div class="panel-head"><div><h2>车辆告警提示</h2><p>${items.length?`显示 ${fmt(items.length,0)} / ${fmt(all.length,0)} 条去重后的真实告警记录`:'车辆上报的提示与故障记录'}</p></div><div class="alerts-toolbar"><div class="chart-tabs" role="group" aria-label="筛选告警级别">${[['all','全部'],['warn','需关注'],['info','仅提示']].map(([k,lbl])=>`<button type="button" data-alert-filter="${k}" class="${state.alertsFilter===k?'active':''}">${lbl}</button>`).join('')}</div><input class="search-input" id="alerts-search" type="search" placeholder="搜索告警内容或代码…" value="${esc(state.alertsQuery)}"></div></div>${items.length?`<div class="alert-list">${items.map(a=>{const dur=formatDur(a),auds=formatAud(a);return `<div class="alert-row ${needsService(a)||a.active?'is-warn':''}"><span class="alert-dot" aria-hidden="true"></span><div class="alert-main"><div class="alert-text">${esc(a.user_text||a.name)}</div><div class="alert-meta"><code>${esc(a.name)}</code><span>${esc(when(a.time,true))}</span>${dur?`<span>${esc(dur)}</span>`:''}${auds.length?`<span>${esc(auds.join(' / '))}</span>`:''}</div></div><span class="alert-tag ${needsService(a)||a.active?'warn':''}">${a.active?'触发中':needsService(a)?'需关注':'提示'}</span></div>`;}).join('')}</div>`:empty('当前无告警提示','车辆暂无符合筛选条件的告警或提示消息。','info')}</section>`;
+ $('#view').innerHTML=renderSubTabs('alerts')+`<div class="summary-pills"><div class="summary-pill">全部告警<strong>${fmt(all.length,0)} 条</strong></div><div class="summary-pill">需关注提示<strong>${fmt(warnCount,0)} 条</strong></div><div class="summary-pill">一般提醒<strong>${fmt(infoCount,0)} 条</strong></div></div>${renderAlertsCharts(items,needsService)}<section class="panel alerts-panel"><div class="panel-head"><div><h2>车辆告警提示</h2><p>${items.length?`显示 ${fmt(items.length,0)} / ${fmt(all.length,0)} 条去重后的真实告警记录`:'车辆上报的提示与故障记录'}</p></div><div class="alerts-toolbar"><div class="chart-tabs" role="group" aria-label="筛选告警级别">${[['all','全部'],['warn','需关注'],['info','仅提示']].map(([k,lbl])=>`<button type="button" data-alert-filter="${k}" class="${state.alertsFilter===k?'active':''}">${lbl}</button>`).join('')}</div><input class="search-input" id="alerts-search" type="search" placeholder="搜索告警内容或代码…" value="${esc(state.alertsQuery)}"></div></div>${items.length?`<div class="alert-list">${items.map(a=>{const dur=formatDur(a),auds=formatAud(a);return `<div class="alert-row ${needsService(a)||a.active?'is-warn':''}"><span class="alert-dot" aria-hidden="true"></span><div class="alert-main"><div class="alert-text">${esc(a.user_text||a.name)}</div><div class="alert-meta"><code>${esc(a.name)}</code><span>${esc(when(a.time,true))}</span>${dur?`<span>${esc(dur)}</span>`:''}${auds.length?`<span>${esc(auds.join(' / '))}</span>`:''}</div></div><span class="alert-tag ${needsService(a)||a.active?'warn':''}">${a.active?'触发中':needsService(a)?'需关注':'提示'}</span></div>`;}).join('')}</div>`:empty('当前无告警提示','车辆暂无符合筛选条件的告警或提示消息。','info')}</section>`;
  attachAlertsChartHover($('#alerts-daily-chart'));
 }
 const MEDIA_SOURCE_MAP={NetEaseMusicWeb:'网易云音乐',QQMusic:'QQ 音乐',Bluetooth:'蓝牙音频',Spotify:'Spotify'};
 function mediaSourceLabel(src){return MEDIA_SOURCE_MAP[src]||src||'车载媒体';}
 function mediaStatusLabel(st){return st==='Playing'?'播放中':st==='Paused'?'已暂停':st==='Stopped'?'已停止':(st||'已播放');}
-function recent(kind,rows){const isDrive=kind==='drives',s=sections[kind];return `<section class="panel"><div class="panel-head"><div><h2>${isDrive?'最近行程':'最近充电'}</h2><p>${isDrive?'近期行驶记录':'近期充电记录'}</p></div><a class="panel-link" href="#${kind}">全部记录 ↗</a></div>${rows.length?`<div class="recent-list">${rows.map(r=>{const title=isDrive?(r.custom_name||r.end_location||'未命名目的地'):(r.location||'未命名充电地点');const sub=isDrive?(r.custom_name?`${when(r.start_date)} · ${r.start_location||'未命名起点'} → ${r.end_location||'未命名终点'}`:`${when(r.start_date)} · ${r.start_location||'未命名起点'}`):`${when(r.start_date)} · ${r.end_date?'充电已结束':'充电进行中'}`;return `<div class="recent-row" data-kind="${kind}" data-id="${r.id}" tabindex="0" role="button" aria-label="查看记录 ${r.id}"><span class="recent-icon">${icon(kind)}</span><div><div class="recent-main">${esc(title)}${isDrive&&r.custom_name&&r.name_source==='ai_auto'?' <span class="table-tag ai-name-tag">AI</span>':''}</div><div class="recent-sub">${esc(sub)}</div></div><div class="recent-value">${fmt(isDrive?r.distance:r.charge_energy_added)} <small>${isDrive?'km':'kWh'}</small><p>${esc(duration(r.duration_min))}</p></div></div>`;}).join('')}</div>`:empty(s.empty,s.hint,kind)}</section>`;}
+function recent(kind,rows){const isDrive=kind==='drives',s=sections[kind];return `<section class="panel"><div class="panel-head"><div><h2>${isDrive?'最近行程':'最近充电'}</h2><p>${isDrive?'近期行驶记录':'近期充电记录'}</p></div><a class="panel-link" href="#${kind}">全部记录 ↗</a></div>${rows.length?`<div class="recent-list">${rows.map(r=>{const title=isDrive?(r.custom_name||r.end_location||'未命名目的地'):(r.location||'未命名充电地点');const sub=isDrive?(r.custom_name?`${when(r.start_date)} · ${r.start_location||'未命名起点'} → ${r.end_location||'未命名终点'}`:`${when(r.start_date)} · ${r.start_location||'未命名起点'}`):`${when(r.start_date)} · ${r.end_date?'充电已结束':'充电进行中'}`;return `<div class="recent-row" data-kind="${kind}" data-id="${r.id}" tabindex="0" role="button" aria-label="查看记录 ${r.id}"><span class="recent-icon">${icon(kind)}</span><div><div class="recent-main">${esc(title)}${isDrive&&r.custom_name&&(r.name_source==='auto'||r.name_source==='ai_auto')?' <span class="table-tag auto-name-tag">自动</span>':''}</div><div class="recent-sub">${esc(sub)}</div></div><div class="recent-value">${fmt(isDrive?r.distance:r.charge_energy_added)} <small>${isDrive?'km':'kWh'}</small><p>${esc(duration(r.duration_min))}</p></div></div>`;}).join('')}</div>`:empty(s.empty,s.hint,kind)}</section>`;}
 function renderPaybackPanel(s,p={}){
  const costTotal=350000,ratePerKm=1.5,targetKm=costTotal/ratePerKm;
  const rawOdo=p?.odometer??s.lifetime?.odometer;
@@ -420,7 +492,7 @@ function renderPaybackPanel(s,p={}){
    <div class="payback-item"><span>已记录行程折算</span><strong>${ltCny!=null?`¥${fmt(ltCny,2)}`:'—'}</strong><small>全历史 ${fmt(ltCount,0)} 段 · ${fmt(ltDrive)} km</small></div>
    <div class="payback-item"><span>所选范围行程折算</span><strong>${rangeCny!=null?`¥${fmt(rangeCny,2)}`:'—'}</strong><small>所选范围 ${fmt(s.counts?.drives,0)} 段 · ${fmt(rangeKm)} km</small></div>
    <div class="payback-item"><span>日均折算速率</span><strong>${dailyCny!=null?`¥${fmt(dailyCny,2)}`:'—'}<small>/天</small></strong><small>${dailyKm!=null?`日均 ${fmt(dailyKm,1)} km${estYears!=null?` · 约 ${fmt(estYears,1)} 年回本`:''}`:'等待更多连续行驶记录'}</small></div>
-   <div class="payback-item"><span>补能电费与净收益</span><strong>${ltChargeCost!=null?`¥${fmt(ltChargeCost,2)}`:'¥0.00'}</strong><small>${ltChargeCost!=null&&recoveredOdo!=null?`扣电费净折算 ¥${fmt(recoveredOdo-ltChargeCost,2)}`:`已记录充电 ${fmt(ltChargeKwh)} kWh · 暂未录入电费`}</small></div>
+   <div class="payback-item"><span>补能电费与净收益</span><strong>${ltChargeCost!=null?`¥${fmt(ltChargeCost,2)}`:'—'}</strong><small>${ltChargeCost!=null&&recoveredOdo!=null?`扣电费净折算 ¥${fmt(recoveredOdo-ltChargeCost,2)}`:`已记录充电 ${fmt(ltChargeKwh)} kWh · 暂未录入电费`}</small></div>
   </div>
  </section>`;
 }
@@ -476,11 +548,170 @@ async function loadListeningView(epoch,quiet){
  }catch(e){if(epoch===state.epoch){notify(e.message,true);$('#refresh-status').textContent='更新失败';if(!quiet)$('#view').innerHTML=empty('暂时无法读取记录','请稍后点击右上角刷新重试。');}}
  finally{if(epoch===state.epoch)$('#refresh-button').disabled=false;}
 }
+const drivingHourPeriods={day:'今天',week:'本周',month:'本月',year:'本年'};
+const drivingHourBands={am:'00:00–12:00',pm:'12:00–24:00'};
+let drivingHourBand='am';
+
+function renderDrivingHoursPanel(){
+ return `<section class="panel driving-hours" id="driving-hours" aria-labelledby="driving-hours-title">
+  <div class="panel-head"><h2 id="driving-hours-title">驾驶时长热力图</h2>
+   <div class="chart-tabs" role="group" aria-label="驾驶时长统计范围">${Object.entries(drivingHourPeriods).map(([key,label])=>`<button type="button" data-driving-period="${key}" aria-pressed="${key===state.drivingHoursPeriod}">${label}</button>`).join('')}</div>
+  </div>
+  <div class="driving-hours-body" data-driving-hours-body></div>
+ </section>`;
+}
+
+function drivingHourDuration(seconds){
+ if(seconds===0)return '0 分钟';
+ if(seconds<60)return '不足 1 分钟';
+ const minutes=Math.floor(seconds/60), hours=Math.floor(minutes/60);
+ return hours?`${fmt(hours,0)} 小时 ${fmt(minutes%60,0)} 分`:`${fmt(minutes,0)} 分钟`;
+}
+
+function drivingHourNotice(data){
+ const note={
+  extended:['warn','疲劳驾驶风险提醒',`截至今天，相隔不足 20 分钟的行程累计最长 ${drivingHourDuration(data.longest_seconds)}。如仍在路上，请尽快在安全地点停车休息至少 20 分钟。`],
+  rest:['warn','建议安排休息',`截至今天，相隔不足 20 分钟的行程累计最长 ${drivingHourDuration(data.longest_seconds)}。有困倦时请及时在安全地点休息。`],
+  incomplete:['muted','部分驾驶采样中断','图表仅汇总已有记录，今日驾驶情况可能记录不全。'],
+  empty:['muted','今天暂无驾驶记录','有出行计划，可以出去溜溜车。'],
+  light:['muted','今天行驶不多','有出行计划，可以出去溜溜车。'],
+  normal:['ok','今日驾驶时长正常','按已记录的行程，尚未达到休息提醒的时长。'],
+ }[data.notice];
+ return note?`<p class="driving-hours-notice is-${note[0]}"><strong>${note[1]}</strong> <span>${note[2]}</span></p>`:'';
+}
+
+function renderDrivingHourGrid(data){
+ const year=data.period==='year';
+ const dateFormat=new Intl.DateTimeFormat('zh-CN',{timeZone:'UTC',month:'short',...(year?{}:{day:'numeric'})});
+ const peak=Math.max(0,...data.rows.flatMap(row=>row.hours.map(value=>value??0)));
+ const hourText=h=>String(h).padStart(2,'0')+':00';
+ const half=h=>h<12?'am':'pm';
+ const header=Array.from({length:24},(_,i)=>`<th scope="col" data-hour-half="${half(i)}">${i%3===0?hourText(i):''}</th>`).join('');
+ function renderCell(dateLabel,value,h){
+  if(value===null)return '<span class="driving-hour-cell is-future"></span>';
+  const label=`${dateLabel} ${hourText(h)}–${hourText(h+1)} · ${drivingHourDuration(value)}`;
+  const level=value>0?Math.ceil(value/peak*5):0;
+  return `<button type="button" class="driving-hour-cell level-${level}" ${value===0?'tabindex="-1"':''} data-driving-hour="${esc(label)}" title="${esc(label)}" aria-label="${esc(label)}"></button>`;
+ }
+ const rows=data.rows.map(row=>{
+  const dateLabel=dateFormat.format(new Date(row.date+'T00:00:00Z'));
+  const hours=row.hours.map((value,h)=>`<td data-hour-half="${half(h)}">${renderCell(dateLabel,value,h)}</td>`).join('');
+  return `<tr><th scope="row">${esc(dateLabel)}</th>${hours}</tr>`;
+ }).join('');
+ const day=data.period==='day', first=data.rows[0];
+ const firstLabel=first?dateFormat.format(new Date(first.date+'T00:00:00Z')):'';
+ const mobileDay=day&&first?`<div class="driving-hours-mobile-day">${first.hours.map((v,h)=>
+  `<div><time>${hourText(h)}</time>${renderCell(firstLabel,v,h)}</div>`).join('')}</div>`:'';
+ const bands=day?'':`<div class="driving-hours-bands chart-tabs" role="group" aria-label="选择小时段">${Object.entries(drivingHourBands).map(([key,label])=>
+  `<button type="button" data-driving-band-choice="${key}" class="${key===drivingHourBand?'active':''}" aria-pressed="${key===drivingHourBand}">${label}</button>`).join('')}</div>`;
+ return `<div class="driving-hours-meta"><strong>${drivingHourDuration(data.total_seconds)}</strong><span>累计驾驶时长</span>${year?'<span class="muted">按月累计同一小时的驾驶时长</span>':''}</div>
+  <div class="driving-hours-plot" data-driving-layout="${data.period}" data-driving-band="${drivingHourBand}">
+   ${bands}${mobileDay}<div class="driving-hours-scroll" tabindex="0" role="region" aria-label="按小时查看驾驶时长"><table><thead><tr><th scope="col"></th>${header}</tr></thead><tbody>${rows}</tbody></table></div>
+  </div>
+  <div class="driving-hours-footer"><span data-driving-hour-inspector>查看色块可显示具体时长</span><span class="driving-hours-legend">较短 ${Array.from({length:6},(_,i)=>`<i class="driving-hour-cell level-${i}"></i>`).join('')} 较长</span></div>
+  ${drivingHourNotice(data)}`;
+}
+
+function mountDrivingHours(){
+ const card=$('#driving-hours'), body=card.querySelector('[data-driving-hours-body]'), car=state.car;
+ const tabs=document.querySelectorAll('#driving-hours [data-driving-period]');
+ let version=0;
+ async function load(period){
+  state.drivingHoursPeriod=period;
+  const request=++version;
+  for(const tab of tabs){
+   const selected=period===tab.dataset.drivingPeriod;
+   tab.setAttribute('aria-pressed',String(selected));
+   tab.classList.toggle('active',selected);
+  }
+  body.innerHTML='<p class="small muted" role="status">正在读取驾驶时长…</p>';
+  try{
+   const report=await api('/api/driving-hours?'+new URLSearchParams({car,period}));
+   if(card.isConnected&&request===version)body.innerHTML=renderDrivingHourGrid(report);
+  }catch{
+   if(card.isConnected&&request===version)body.innerHTML='<p class="small muted" role="status">暂时无法读取驾驶时长。</p>';
+  }
+ }
+ function inspect(event){
+  const cell=event.target.closest('[data-driving-hour]');
+  if(cell)body.querySelector('[data-driving-hour-inspector]').textContent=cell.dataset.drivingHour;
+ }
+ card.addEventListener('click',event=>{
+  const tab=event.target.closest('[data-driving-period]');
+  if(tab){load(tab.dataset.drivingPeriod);return;}
+  const band=event.target.closest('[data-driving-band-choice]');
+  if(band){
+   drivingHourBand=band.dataset.drivingBandChoice;
+   const plot=band.closest('[data-driving-band]');
+   plot.dataset.drivingBand=drivingHourBand;
+   for(const choice of plot.querySelectorAll('[data-driving-band-choice]')){
+    const selected=drivingHourBand===choice.dataset.drivingBandChoice;
+    choice.classList.toggle('active',selected);
+    choice.setAttribute('aria-pressed',String(selected));
+   }
+   body.querySelector('[data-driving-hour-inspector]').textContent='查看色块可显示具体时长';
+   return;
+  }
+  inspect(event);
+ });
+ body.addEventListener('pointerover',inspect);
+ body.addEventListener('focusin',inspect);
+ load(state.drivingHoursPeriod);
+}
+
+function renderVehicleTodoPanel(){
+ return `<section class="panel vehicle-todos" id="vehicle-todos" aria-labelledby="vehicle-todos-title">
+  <div class="panel-head"><h2 id="vehicle-todos-title">AI 车辆待办</h2></div>
+  <div class="vehicle-todos-body" data-vehicle-todos role="status"><small class="muted">正在读取车辆待办…</small></div>
+ </section>`;
+}
+
+function renderVehicleTodo(task){
+ if(task.task_key==='parking_loss')return JournalEnergy.parkingTodo(task);
+ if(task.task_key?.startsWith('pressure_trend_'))return window.JournalHealth.todo(task);
+ const titles={charge:'完成充电',tire_fl:'补充左前轮胎压',tire_fr:'补充右前轮胎压',tire_rl:'补充左后轮胎压',tire_rr:'补充右后轮胎压',software:'安装软件更新'};
+ const done=Boolean(task.completed_at);
+ const data=done?task.completion:task.evidence;
+ if(!titles[task.task_key]||!data)return '';
+ let details;
+ if(task.task_key==='charge'){
+  details=`${done?'确认电量':'采样电量'} ${fmt(data.value,0)}%${data.target==null?'':` · 充电上限 ${fmt(data.target,0)}%`}`;
+ }else if(task.task_key==='software'){
+  details=done?`已安装版本 ${esc(data.value)}`:`当前版本 ${esc(data.value)} · 待更新至 ${esc(data.target)}`;
+ }else{
+  details=`${done?'复测胎压':'采样胎压'} ${fmt(data.value,2)} bar · 车辆参考 ${fmt(data.target,2)} bar`;
+ }
+ return `<li class="vehicle-todo">
+  <div><strong>${titles[task.task_key]}</strong><p>${details}</p></div>
+  <span class="vehicle-todo-tag ${done?'is-done':''}">${done?'AI 已确认完成':'待处理'}</span>
+ </li>`;
+}
+
+async function mountVehicleTodos(showCompleted){
+ const body=$('[data-vehicle-todos]');
+ try{
+  const result=await api('/api/ai/todos?'+new URLSearchParams({car:state.car}));
+  if(!body.isConnected)return;
+  const pending=result.tasks.filter(task=>!task.completed_at);
+  const done=result.tasks.filter(task=>task.completed_at);
+  body.innerHTML=`${result.paused?'<p class="small muted">AI 待办暂缓更新。</p>':''}
+   ${pending.length?`<ul>${pending.map(renderVehicleTodo).join('')}</ul>`:'<p class="small muted">暂无待处理事项。</p>'}
+   ${done.length?`<details class="vehicle-todos-done" ${showCompleted?'open':''}><summary>最近 AI 已完成（${fmt(done.length,0)}）</summary><ul>${done.map(renderVehicleTodo).join('')}</ul></details>`:''}`;
+ }catch{
+  if(body.isConnected)body.textContent='暂时无法读取车辆待办。';
+ }
+}
+
 function overview(){
+ if(typeof window.disposeModel3Viewer==='function')window.disposeModel3Viewer();
  const s=state.summary,p=s.latest||{},car=currentCar(),vstate=s.state?.state;
- $('#view').innerHTML=`<div class="hero-grid"><section class="vehicle-hero"><div class="hero-meta"><span class="eyebrow">YOUR TESLA / ${esc(modelName(car).toUpperCase())}</span><span class="state-badge ${vstate==='online'?'':'offline'}">● ${esc(stateNames[vstate]||'等待状态')}</span></div><h2 class="hero-title">${esc(carTitle(car))}</h2><p class="hero-subtitle">${esc(modelName(car))}${car.trim_badging?' · '+esc(car.trim_badging):''}${car.vin_suffix?' · VIN …'+esc(car.vin_suffix):''}</p>${renderVehicle2D(s,p,car)}<div class="hero-bottom"><div><p class="hero-bottom-label">最近采样电量</p><div class="battery-reading"><div class="battery-icon"><span style="width:${Math.max(0,Math.min(100,p.battery_level||0))}%"></span></div><strong>${fmt(p.battery_level,0)}<small>%</small></strong></div></div><div class="hero-range"><p class="hero-bottom-label">额定续航</p><strong>${fmt(p.rated_battery_range_km)}</strong> km</div></div></section>${renderLatestVehiclePanel(s,p)}</div><div class="stat-grid">${stat('行驶里程',s.drive.distance,'km',`所选范围 · ${fmt(s.counts.drives,0)} 段行程`,'distance')}${stat('行驶时间',s.drive.duration_min/60,'小时',`最高车速 ${fmt(s.drive.max_speed)} km/h`,'clock')}${stat('充入电量',s.charging.energy,'kWh',`所选范围 · ${fmt(s.counts.charging,0)} 次充电`,'energy')}${stat('充电费用',s.charging.cost,'元',s.charging.cost==null?'尚未记录充电费用':'所选范围内已录入的费用','charging')}</div><div class="overview-chart-wrap">${renderChartPanel()}</div><div class="overview-chart-wrap">${renderTpmsChartPanel()}</div><div class="recent-grid">${recent('drives',s.recent_drives)}${recent('charging',s.recent_charging)}</div>`;
+ const showCompleted=$('.vehicle-todos-done')?.open;
+ $('#view').innerHTML=`<div id="j-pulse" aria-live="polite"></div><div class="hero-grid"><section class="vehicle-hero"><div class="hero-meta"><span class="eyebrow">YOUR TESLA / ${esc(modelName(car).toUpperCase())}</span><span class="state-badge ${vstate==='online'?'':'offline'}">● ${esc(stateNames[vstate]||'等待状态')}</span></div><h2 class="hero-title">${esc(carTitle(car))}</h2><p class="hero-subtitle">${esc(modelName(car))}${car.trim_badging?' · '+esc(car.trim_badging):''}${car.vin_suffix?' · VIN …'+esc(car.vin_suffix):''}</p>${renderVehicle2D(s,p,car)}<div class="hero-bottom"><div><p class="hero-bottom-label">最近采样电量</p><div class="battery-reading"><div class="battery-icon"><span style="width:${Math.max(0,Math.min(100,p.battery_level||0))}%"></span></div><strong>${fmt(p.battery_level,0)}<small>%</small></strong></div></div><div class="hero-range"><p class="hero-bottom-label">额定续航</p><strong>${fmt(p.rated_battery_range_km)}</strong> km</div></div></section>${renderLatestVehiclePanel(s,p)}</div><div class="stat-grid">${stat('行驶里程',s.drive.distance,'km',`所选范围 · ${fmt(s.counts.drives,0)} 段行程`,'distance')}${stat('行驶时间',s.drive.duration_min/60,'小时',`最高车速 ${fmt(s.drive.max_speed)} km/h`,'clock')}${stat('充入电量',s.charging.energy,'kWh',`所选范围 · ${fmt(s.counts.charging,0)} 次充电`,'energy')}${JournalEnergy.rangeCard(s.drive.combined_rated_range_achievement,s.charging.cost)}</div>${renderVehicleTodoPanel()}${renderDrivingHoursPanel()}<div class="overview-chart-wrap">${renderChartPanel()}</div><div class="overview-chart-wrap">${renderTpmsChartPanel()}</div><div class="recent-grid">${recent('drives',s.recent_drives)}${recent('charging',s.recent_charging)}</div>`;
  attachChartHover($('#main-chart'),state.series.points,state.metric);
  attachTpmsChartHover($('#tpms-chart'));
+ mountDrivingHours();
+ mountVehicleTodos(showCompleted);
+ Journal.overviewExtras();
 }
 function clientToSvg(svg,clientX,clientY,w,h){
  if(typeof svg.getScreenCTM==='function'&&typeof svg.createSVGPoint==='function'){
@@ -558,12 +789,10 @@ function attachChartHover(container,points,metric){
   const def=metricDefs[metric]||metricDefs.battery_level;
   const data=(points||[]).filter(p=>p[metric]!=null && Number.isFinite(Number(p[metric]))).slice().sort((a,b)=>new Date(a.date)-new Date(b.date));
   if(!data.length)return;
-  const {w,h,pad}=chartMetrics(),values=data.map(p=>Number(p[metric]));
-  let lo=Math.min(...values),hi=Math.max(...values);
-  if(metric==='battery_level'){lo=Math.max(0,Math.floor(lo/10)*10-10);hi=Math.min(100,Math.ceil(hi/10)*10+10);}else{const delta=Math.max((hi-lo)*.2,metric.includes('temp')?2:1);lo-=delta;hi+=delta;}
-  if(hi===lo)hi=lo+1;
+  const {w,h,pad}=chartMetrics(),values=data.map(p=>Number(p[metric])),dec=def.decimals??1;
+  const {lo,hi}=chartAxis(metric,values,dec);
   const times=data.map(p=>new Date(p.date).getTime());let minT=times[0],maxT=times.at(-1);if(maxT===minT){minT-=1800000;maxT+=1800000;}
-  plot={w,h,pad,metric,unit:def.unit,decimals:def.decimals??1,points:data.map((p,i)=>({cx:pad.l+(times[i]-minT)/(maxT-minT)*(w-pad.l-pad.r),cy:pad.t+(hi-values[i])/(hi-lo)*(h-pad.t-pad.b),date:p.date,value:values[i]}))};
+  plot={w,h,pad,metric,unit:def.unit,decimals:dec,points:data.map((p,i)=>({cx:pad.l+(times[i]-minT)/(maxT-minT)*(w-pad.l-pad.r),cy:pad.t+(hi-values[i])/(hi-lo)*(h-pad.t-pad.b),date:p.date,value:values[i]}))};
  }
  bindChartHover(container,plot,(nearest,svg,tip)=>{
   const focus=svg.querySelector('.chart-focus');
@@ -677,7 +906,7 @@ function amapLayers(mode){
  return [L.tileLayer(`https://webrd0{s}.is.autonavi.com/appmaptile?lang=${lang}&size=1&scale=1&style=8&x={x}&y={y}&z={z}`,{subdomains:['1','2','3','4'],maxZoom:18,className:mode==='dark'?'amap-tile-dark':'',attribution:'&copy; 高德地图'})];
 }
 function fitRouteMap(entry){
- if(!entry)return;
+ if(!entry||!entry.map.getContainer()?.isConnected||!entry.map.hasLayer(entry.layers[0]))return;
  entry.map.invalidateSize(false);
  if(entry.single)entry.map.setView(entry.coords[0],16);
  else entry.map.fitBounds(entry.bounds,{padding:[28,28],maxZoom:17});
@@ -732,24 +961,27 @@ function mountRouteMap(id,points,mediaEvents=[]){
   return;
  }
  const coords=data.map(p=>wgs84ToGcj02(p.latitude,p.longitude));
+ const coordinatesByPoint=new Map(data.map((p,i)=>[p,coords[i]]));
  const map=L.map(el,{zoomControl:true,attributionControl:true,preferCanvas:true});
  const layers=amapLayers(state.mapMode);
  for(const l of layers)l.addTo(map);
  const tip=p=>`${esc(when(p.date,true))}${p.speed!=null?` · ${fmt(p.speed)} km/h`:''}${p.battery_level!=null?` · ${fmt(p.battery_level,0)}%`:''}`;
- const tracks=splitTracks(data);
+ const tracks=splitTracks(data),segments=[],markers=[];
  for(const seg of tracks){
-  const segCoords=seg.map(p=>wgs84ToGcj02(p.latitude,p.longitude));
+  const segCoords=seg.map(p=>coordinatesByPoint.get(p));
   if(segCoords.length>1){
    L.polyline(segCoords,{color:'#0f1116',weight:7,opacity:.55,lineCap:'round',lineJoin:'round'}).addTo(map);
    for(let i=1;i<segCoords.length;i++){
     const s1=seg[i-1].speed,s2=seg[i].speed;
     const segSpeed=s1!=null&&s2!=null?(Number(s1)+Number(s2))/2:(s2??s1);
-    L.polyline([segCoords[i-1],segCoords[i]],{color:speedColor(segSpeed),weight:4,opacity:.96,lineCap:'round',lineJoin:'round'}).bindTooltip(tip(seg[i]),{sticky:true}).addTo(map);
+    const line=L.polyline([segCoords[i-1],segCoords[i]],{color:speedColor(segSpeed),weight:4,opacity:.96,lineCap:'round',lineJoin:'round'}).bindTooltip(tip(seg[i]),{sticky:true}).addTo(map);
+    segments.push({line,a:seg[i-1],b:seg[i],base:tip(seg[i]),speed:segSpeed});
    }
   }
   const step=Math.max(1,Math.ceil(seg.length/40));
   for(let i=step;i<seg.length-1;i+=step){
-   L.circleMarker(segCoords[i],{radius:3,color:'#ffffff',weight:1,fillColor:speedColor(seg[i].speed),fillOpacity:.9}).bindTooltip(tip(seg[i]),{direction:'top'}).addTo(map);
+   const mark=L.circleMarker(segCoords[i],{radius:3,color:'#ffffff',weight:1,fillColor:speedColor(seg[i].speed),fillOpacity:.9}).bindTooltip(tip(seg[i]),{direction:'top'}).addTo(map);
+   markers.push({mark,point:seg[i]});
   }
   if(segCoords.length>1){
    L.circleMarker(segCoords[0],{radius:5.5,color:'#7c8188',weight:2,fillColor:'#ffffff',fillOpacity:1}).bindTooltip('起点 · '+tip(seg[0]),{direction:'top'}).addTo(map);
@@ -778,7 +1010,7 @@ function mountRouteMap(id,points,mediaEvents=[]){
   }
  }
  const bounds=L.latLngBounds(coords),single=coords.length===1||(Math.abs(bounds.getNorth()-bounds.getSouth())<.00015&&Math.abs(bounds.getEast()-bounds.getWest())<.00015);
- const entry={map,layers,coords,bounds,single,points:data};
+ const entry={map,layers,coords,bounds,single,points:data,coordinatesByPoint,segments,markers};
  routeMaps.set(id,entry);
  fitRouteMap(entry);
  requestAnimationFrame(()=>fitRouteMap(entry));
@@ -792,8 +1024,8 @@ function routeFullscreenInfo(id){
   const d=replayState.drive,avgSpd=d.duration_min>0&&d.distance!=null?d.distance/(d.duration_min/60):null,rng=d.start_rated_range_km!=null&&d.end_rated_range_km!=null?d.start_rated_range_km-d.end_rated_range_km:null;
   return `<div class="fs-head"><strong>行程 #${esc(d.id)} · 详细行程信息</strong><span>${esc(when(d.start_date,true))} → ${esc(when(d.end_date,true))}</span></div>
   <div class="fs-places"><span>出发：${esc(d.start_location||'未记录地址')}</span><span>到达：${esc(d.end_location||'未记录地址')}</span></div>
-  <div class="fs-grid">${[['距离',fmt(d.distance),'km'],['时长',duration(d.duration_min),''],['最高车速',fmt(d.speed_max),'km/h'],['平均车速',fmt(avgSpd),'km/h'],['峰值输出/回收',d.power_max!=null?`${fmt(d.power_max,0)} / ${fmt(d.power_min,0)}`:'—','kW'],['续航变化',d.start_rated_range_km!=null?`${fmt(d.start_rated_range_km)} → ${fmt(d.end_rated_range_km)} (${fmt(rng)})`:'—','km'],['海拔升降',`${fmt(d.ascent,0)} / ${fmt(d.descent,0)}`,'m'],['车外/内均温',`${fmt(d.outside_temp_avg)} / ${fmt(d.inside_temp_avg)}`,'°C']].map(([n,v,u])=>`<div><span>${n}</span><strong>${esc(v)}${u?` <small>${u}</small>`:''}</strong></div>`).join('')}</div>
-  ${curPt?`<div class="fs-live"><span>当前时刻：${esc(when(curPt.date,true))}</span><span>车速：<strong>${fmt(curPt.speed)} km/h</strong></span><span>功率：<strong>${fmt(curPt.power,0)} kW</strong></span><span>电量：<strong>${fmt(curPt.battery_level,0)}%</strong></span><span>海拔：<strong>${fmt(curPt.elevation,0)} m</strong></span>${gcj?`<span>WGS-84: ${Number(curPt.latitude).toFixed(5)}, ${Number(curPt.longitude).toFixed(5)} · GCJ-02: ${gcj[0].toFixed(5)}, ${gcj[1].toFixed(5)}</span>`:''}</div>`:''}`;
+  <div class="fs-grid">${[['距离',fmt(d.distance),'km'],['时长',duration(d.duration_min),''],['最高车速',fmt(d.speed_max),'km/h'],['平均车速',fmt(avgSpd),'km/h'],['峰值输出/回收',drivePowerPeaks(d),'kW'],['续航变化',d.start_rated_range_km!=null?`${fmt(d.start_rated_range_km)} → ${fmt(d.end_rated_range_km)} (${fmt(rng)})`:'—','km'],['海拔升降',`${fmt(d.ascent,0)} / ${fmt(d.descent,0)}`,'m'],['车外/内均温',`${fmt(d.outside_temp_avg)} / ${fmt(d.inside_temp_avg)}`,'°C']].map(([n,v,u])=>`<div><span>${n}</span><strong>${esc(v)}${u?` <small>${u}</small>`:''}</strong></div>`).join('')}<div><span>表显达成率</span>${ratedRangeBadge(d)}</div></div>
+  ${curPt?replayFullscreenLive(curPt):''}`;
  }
  return `<div class="fs-head"><strong>全屏轨迹详情</strong><span>共 ${fmt(pts.length,0)} 个位置采样</span></div>${curPt?`<div class="fs-live"><span>最近采样：${esc(when(curPt.date,true))}</span><span>车速：<strong>${fmt(curPt.speed)} km/h</strong></span><span>电量：<strong>${fmt(curPt.battery_level,0)}%</strong></span><span>温度：<strong>${fmt(curPt.outside_temp)}°C</strong></span>${gcj?`<span>WGS-84: ${Number(curPt.latitude).toFixed(5)}, ${Number(curPt.longitude).toFixed(5)} · GCJ-02: ${gcj[0].toFixed(5)}, ${gcj[1].toFixed(5)}</span>`:''}</div>`:''}`;
 }
@@ -803,6 +1035,23 @@ function updateFullscreenOverlay(id){
  const wrap=box.closest('.amap-wrap');
  if(wrap&&wrap.classList.contains('is-fullscreen')){box.hidden=false;box.innerHTML=routeFullscreenInfo(id);}
  else box.hidden=true;
+}
+function replayFullscreenLive(p){
+ const [at,power,battery,elevation,coords]=replayFullscreenValues(p);
+ return `<div class="fs-live"><span>当前时刻：<b data-replay-live-value>${esc(at)}</b></span><span>车速：<strong><b data-replay-live-speed>${fmt(replayVehicleSpeed())}</b> km/h</strong></span><span>功率：<strong><b data-replay-live-value>${power}</b> kW</strong></span><span>电量：<strong><b data-replay-live-value>${battery}</b>%</strong></span><span>海拔：<strong><b data-replay-live-value>${elevation}</b> m</strong></span><span data-replay-live-value ${coords?'':'hidden'}>${esc(coords)}</span></div>`;
+}
+function replayFullscreenValues(p){
+ const gcj=p.latitude!=null&&p.longitude!=null?wgs84ToGcj02(p.latitude,p.longitude):null;
+ return [when(p.date,true),fmt(p.power,0),fmt(p.battery_level,0),fmt(p.elevation,0),
+  gcj?`WGS-84: ${Number(p.latitude).toFixed(5)}, ${Number(p.longitude).toFixed(5)} · GCJ-02: ${gcj[0].toFixed(5)}, ${gcj[1].toFixed(5)}`:''];
+}
+function syncReplayFullscreen(box,p){
+ if(!box||box.hidden)return;
+ const values=replayFullscreenValues(p);
+ box.querySelectorAll('[data-replay-live-value]').forEach((node,i)=>{
+  if(node.textContent!==values[i])node.textContent=values[i];
+  if(i===4)node.hidden=!values[i];
+ });
 }
 function toggleMapFullscreen(id){
  const el=document.querySelector('#'+id),wrap=el?.closest('.amap-wrap');
@@ -908,11 +1157,32 @@ function route(points,id='route-plot',mediaCount=0){
  const modes=[['dark','高德暗色'],['light','高德标准'],['sat','高德卫星']];
  return `<div class="route-wrap amap-wrap"><div class="amap-toolbar"><div class="amap-modes" data-map-id="${id}">${modes.map(([m,label])=>`<button type="button" data-map-mode="${m}" class="${state.mapMode===m?'active':''}">${label}</button>`).join('')}</div><div class="amap-actions"><button type="button" class="amap-fit" data-map-fit="${id}">适应轨迹</button><button type="button" class="amap-fs" data-map-fs="${id}">全屏查看</button></div></div><div id="${id}" class="amap-box" role="region" aria-label="高德地图轨迹"></div><div id="${id}-fs-info" class="amap-fs-info" hidden></div><div class="route-note"><span>${same?'当前采样集中在同一位置':`按时间顺序连接 ${fmt(data.length,0)} 个位置采样`} · 高德地图</span>${same?'':'<span class="speed-legend" aria-label="车速颜色图例"><span>0</span><i class="speed-bar"></i><span>120+ km/h</span></span>'}${mediaCount>0?`<span class="media-legend-chip">♪ 听歌点位 (${fmt(mediaCount,0)})</span>`:''}<a target="_blank" rel="noreferrer" href="https://uri.amap.com/marker?position=${gcj[1].toFixed(6)},${gcj[0].toFixed(6)}&name=${encodeURIComponent(same?'当前采样位置':'行程终点')}">打开高德地图查看坐标 ↗</a></div></div>`;
 }
+function driveScoreEligible(d){return !!d.end_date&&Number(d.distance)>=5;}
+function ratedRangeAchievement(d){
+ if(d.charging_overlap||d.distance==null||d.start_rated_range_km==null||d.end_rated_range_km==null)return null;
+ const distance=Number(d.distance),used=Number(d.start_rated_range_km)-Number(d.end_rated_range_km);
+ const value=100*distance/used;
+ return distance>=0&&used>0&&Number.isFinite(value)?value:null;
+}
+function rangeAchievementBadge(value){
+ return Number.isFinite(value)?`<strong class="range-achievement ${value>=100?'is-high':'is-low'}">${fmt(value,Number.isInteger(value)?0:1)}%</strong>`:'<span class="muted">—</span>';
+}
+function ratedRangeBadge(d){return rangeAchievementBadge(ratedRangeAchievement(d));}
+function drivePowerPeaks(d){
+ const output=d.power_max>0?fmt(d.power_max,0):'—';
+ const regen=d.power_min<0?fmt(Math.abs(d.power_min),0):'—';
+ return output==='—'&&regen==='—'?'—':`${output} / ${regen}`;
+}
 function cell(kind,key,r){
  const v=r[key];if(key==='id')return `<span class="row-index">#${esc(v)}</span>`;
- if(key==='custom_name')return v?`<span class="cell-primary">${esc(v)}</span>${r.name_source==='ai_auto'?' <span class="ai-name-tag">AI</span>':''}`:'<span class="muted small">未命名</span>';
+ if(key==='drive_score')return `<span data-drive-score="${esc(r.id)}" class="${Number.isInteger(v)&&driveScoreEligible(r)?'cell-primary':'muted small'}">${!driveScoreEligible(r)?'不评分':Number.isInteger(v)?`${v} / 100`:r.drive_score_unavailable?Journal.tr('有效数据不足，暂无法评分','Not enough data'):'待评分'}</span>`;
+ if(key==='rated_range_achievement')return ratedRangeBadge(r);
+ if(key==='custom_name')return v?`<span class="cell-primary">${esc(v)}</span>${(r.name_source==='auto'||r.name_source==='ai_auto')?' <span class="auto-name-tag">自动</span>':''}`:'<span class="muted small">未命名</span>';
  if(key==='date'||key==='start_date')return `<span class="cell-primary table-date">${esc(when(v))}</span>`;
- if(key==='end_date')return v?`<span class="table-date">${esc(when(v))}</span>`:`<span class="table-tag">${kind==='drives'?'行驶中':kind==='charging'?'充电中':'持续中'}</span>`;
+ if(key==='end_date'){
+  if(kind==='drives'&&v&&r.end_reason==='observation_gap')return `<span class="table-tag gray" title="${esc(when(v,true))}">采样中断</span>`;
+  return v?`<span class="table-date">${esc(when(v))}</span>`:`<span class="table-tag">${kind==='drives'?'行驶中':kind==='charging'?'充电中':'持续中'}</span>`;
+ }
  if(key==='state')return stateBadge(v);
  if(key==='state_duration'){const end=r.end_date?new Date(r.end_date):new Date();return esc(duration((end-new Date(r.start_date))/60000));}
  if(key==='battery_change')return `<span class="cell-primary">${fmt(r.start_battery_level,0)}% → ${fmt(r.end_battery_level,0)}%</span>`;
@@ -948,7 +1218,7 @@ function renderRecords(){
   const viewSwitch=`<div class="route-controls"><div class="chart-tabs" role="group" aria-label="切换轨迹视图"><button type="button" data-route-view="track" class="${!isHeat?'active':''}">速度轨迹</button><button type="button" data-route-view="heatmap" class="${isHeat?'active':''}">足迹热力图</button></div>${driveOpts}</div>`;
   before+=`<div class="summary-pills"><div class="summary-pill">历史采样<strong>${fmt(s.counts.positions,0)} 条</strong></div><div class="summary-pill">最早采样<strong>${esc(when(s.history.first))}</strong></div><div class="summary-pill">最近采样<strong>${esc(when(s.history.latest))}</strong></div></div><div class="chart-grid"><section class="panel chart-panel"><div class="panel-head"><div><h2>历史采样趋势</h2><p>移动指针可查看采样值</p></div>${chartTabs()}</div><div id="trend-content">${chart(state.series.points,state.metric)}</div></section><section class="panel route-panel"><div class="panel-head"><div><h2>位置与轨迹</h2><p>${isHeat?'驾驶足迹热力叠加与极值里程碑':(state.routeDrive==='all'?'全部位置分段连接 · 不跨行程连线':'单次行驶轨迹 · 不跨行程连成环')}</p></div>${viewSwitch}</div>${isHeat?'<div id="heatmap-milestones"></div>':''}<div id="positions-route-slot">${route(routePts,'route-plot',mediaPts.length)}</div></section></div><div class="positions-tpms-wrap">${renderTpmsChartPanel()}</div>`;
  }
- if(kind==='drives')before+=`<div class="summary-pills"><div class="summary-pill">行程数<strong>${fmt(s.counts.drives,0)} 段</strong></div><div class="summary-pill">累计距离<strong>${fmt(s.drive.distance)} km</strong></div><div class="summary-pill">累计时长<strong>${esc(duration(s.drive.duration_min))}</strong></div></div>`;
+ if(kind==='drives')before+=`<div class="summary-pills"><div class="summary-pill">行程数<strong>${fmt(s.counts.drives,0)} 段</strong></div><div class="summary-pill">累计距离<strong>${fmt(s.drive.distance)} km</strong></div><div class="summary-pill">累计时长<strong>${esc(duration(s.drive.duration_min))}</strong></div><div class="summary-pill">${Journal.tr('综合表显达成率','Combined achievement')} ${rangeAchievementBadge(s.drive.combined_rated_range_achievement)}</div><div class="summary-pill">平均表显达成率 ${rangeAchievementBadge(s.drive.avg_rated_range_achievement)}</div></div>`;
  if(kind==='charging')before+=`<div class="summary-pills"><div class="summary-pill">充电次数<strong>${fmt(s.counts.charging,0)} 次</strong></div><div class="summary-pill">充入电量<strong>${fmt(s.charging.energy)} kWh</strong></div><div class="summary-pill">已录入费用<strong>${fmt(s.charging.cost)} 元</strong></div></div><div id="battery-health-slot">${state.batteryHealth?renderBatteryHealthPanel(state.batteryHealth,s):''}</div>`;
  if(kind==='updates')before+=renderOtaSection(s);
  if(kind==='geofences')before+=`<div class="record-guide">${icon('info')}<span>围栏为所有车辆共用，不受车辆和日期筛选影响。可在 <a class="link-accent" href="http://192.168.2.11:4000/geo-fences" target="_blank" rel="noreferrer">TeslaMate 地理围栏</a> 中管理。</span></div>`;
@@ -959,17 +1229,91 @@ function renderRecords(){
  }else destroyRouteMap('route-plot');
  if(kind==='charging')loadBatteryHealth(state.epoch);
 }
+const comfortNames={
+ hvac:'空调系统',seat_fl:'左前座椅加热',seat_fr:'右前座椅加热',seat_rl:'左后座椅加热',
+ seat_rc:'后排中央座椅加热',seat_rr:'右后座椅加热',fan_fl:'左前座椅通风',fan_fr:'右前座椅通风',
+ wheel:'方向盘加热',front_defrost:'前挡除雾',rear_defrost:'后挡除雾',battery_heat:'电池加热'
+};
+const comfortLevelDevices=new Set(['seat_fl','seat_fr','seat_rl','seat_rc','seat_rr','fan_fl','fan_fr','wheel']);
+function comfortEventLabel(e){
+ const labels={
+  already_on:'时段开始时已开启',observed:'首次观测为开启',
+  on:e.source==='snapshot'?'采样发现开启':'上报开启',
+  off:e.source==='snapshot'?'采样发现关闭':'上报关闭',
+  level:e.source==='snapshot'?'采样发现档位变化':'档位调整'
+ };
+ return `${comfortNames[e.key]||e.key} · ${labels[e.mode]}${e.level&&comfortLevelDevices.has(e.key)?` · 档位 ${fmt(e.level,0)}`:''}`;
+}
+function comfortValue(range,digits){
+ if(!range)return '—';
+ const [low,high]=range.map(v=>fmt(v,digits));
+ if(low===high&&range[1]>0&&high===fmt(0,digits))return digits===2?'< 0.01':'< 0.1';
+ return low===high?low:`${low}–${high}`;
+}
+function comfortDuration(seconds){
+ return seconds>0&&seconds<60?'不足 1 分钟':duration(seconds/60);
+}
+function renderComfortEvents(report){
+ return `<section class="panel comfort-panel"><div class="panel-head"><div><h2>舒适设备事件</h2>
+  ${report.event_count>report.events.length?`<p>最近事件 · ${fmt(report.events.length,0)} / ${fmt(report.event_count,0)}</p>`:''}</div></div>
+  ${report.events.length?`<ul class="comfort-events">${[...report.events].reverse().map(e=>`<li><time datetime="${esc(e.at)}">${esc(when(e.at,true))}</time><span>${esc(comfortEventLabel(e))}</span></li>`).join('')}</ul>`:'<p class="comfort-note muted">该时段没有观测到设备开启或状态变化。</p>'}</section>`;
+}
+function renderComfortPanel(report,isDrive=false){
+ if(!report)return '';
+ const enough=report.equipment.length>0;
+ return `<section class="panel comfort-panel"><div class="panel-head"><div><h2>${isDrive?'本程副耗电估算':'副耗电估算'}</h2>
+  <p>按已覆盖的设备使用时段估算</p></div></div>
+  ${enough?`<div class="comfort-body"><div class="summary-pills">
+    <div class="summary-pill">估算用电<strong>${esc(comfortValue(report.energy_kwh,2))} kWh</strong></div>
+    <div class="summary-pill">折合额定续航<strong>${esc(comfortValue(report.range_km,1))} km</strong></div>
+   </div><ul class="comfort-devices">${report.equipment.map(d=>`<li>
+    <div><strong>${esc(comfortNames[d.key]||d.key)}</strong>
+      <small>${d.observed_seconds&&d.active_seconds!=null?`覆盖 ${comfortDuration(d.observed_seconds)} · 开启 ${comfortDuration(d.active_seconds)}`:'已观测 · 时长未知'}</small></div>
+    <span>${d.energy_kwh?`${esc(comfortValue(d.energy_kwh,2))} kWh`:
+     d.key==='front_defrost'?'计入空调':d.key==='battery_heat'?'仅记录状态':'时长不足以估算'}</span>
+   </li>`).join('')}</ul>
+   <details class="comfort-method"><summary>估算依据</summary>
+    <p>按设备开启时长和参考功率区间计算。空调系统按 0.2–4 kW 估算，座椅和方向盘按档位计算。车端未提供设备分项电表。</p>
+    <p>${report.efficiency_source==='vehicle'?'按本车电量与额定续航采样换算':'按参考能耗换算'} · ${fmt(report.kwh_per_km*1000,0)} Wh/km。未覆盖时段未计入。${isDrive?'':' 已插枪时，部分用电可能来自充电桩。'}</p>
+   </details></div>`:'<p class="comfort-note muted">该时段缺少可用的舒适设备采样。</p>'}
+ </section>`;
+}
+async function loadComfortView(epoch,quiet){
+ $('#refresh-button').disabled=true;
+ if(!quiet)$('#view').innerHTML=renderSubTabs('comfort')+'<div class="loading-panel">正在读取舒适设备记录…</div>';
+ $('#refresh-status').textContent='正在读取记录…';
+ try{
+  const report=await api('/api/comfort?'+query());
+  if(epoch!==state.epoch)return;
+  const methodOpen=$('.comfort-method')?.open;
+  $('#view').innerHTML=renderSubTabs('comfort')+renderComfortPanel(report)+JournalClimate.render(report.context)+renderComfortEvents(report);
+  if(methodOpen&&$('.comfort-method'))$('.comfort-method').open=true;
+  $('#refresh-status').textContent='检查于 '+when(new Date());
+  notify('');
+ }catch(e){
+  if(epoch!==state.epoch)return;
+  $('#refresh-status').textContent='更新失败';
+  notify(e.message,true);
+  if(!quiet)$('#view').innerHTML=renderSubTabs('comfort')+empty('暂时无法读取舒适设备记录','请稍后点击右上角刷新重试。','energy');
+ }finally{if(epoch===state.epoch)$('#refresh-button').disabled=false;}
+}
 async function loadView(quiet=false){
  if(!state.car){$('#view').innerHTML=empty('尚未发现车辆','请先在 TeslaMate 中授权并接入车辆。','drives');return;}
  const epoch=++state.epoch;
+ if(!Journal.has(state.view))Journal.leave();
+ $('#refresh-button').disabled=false;
  const section=sections[state.view];$('#page-title').textContent=section.title;$('#page-description').textContent=section.description;$('#breadcrumb-title').textContent=section.name;updateNav();
  if(state.view!=='positions')destroyRouteMap('route-plot');
  if(state.view!=='listening')destroyRouteMap('listening-map');
  if(state.view!=='overview'&&typeof window.disposeModel3Viewer==='function')window.disposeModel3Viewer();
+ if(Journal.has(state.view)){await Journal.load(epoch,quiet);return;}
  if(state.view==='data'){await loadDataView(epoch,quiet);return;}
  if(state.view==='assistant'){await loadAssistantView(epoch,quiet);return;}
+ if(state.view==='control'){await loadControlView(epoch,quiet);return;}
+ if(state.view==='automation'){await loadAutomationView(epoch,quiet);return;}
  if(state.view==='payback'){await loadPaybackView(epoch,quiet);return;}
  if(state.view==='listening'){await loadListeningView(epoch,quiet);return;}
+ if(state.view==='comfort'){await loadComfortView(epoch,quiet);return;}
  if(!quiet)$('#view').innerHTML='<div class="loading-panel"><div class="loading-dot"></div>正在整理你的车辆记录…</div>';
  $('#refresh-status').textContent='正在读取记录…';$('#refresh-button').disabled=true;
  try{
@@ -987,28 +1331,26 @@ async function loadView(quiet=false){
  }catch(e){if(epoch!==state.epoch)return;notify(e.message,true);$('#refresh-status').textContent='更新失败';if(!quiet)$('#view').innerHTML=empty('暂时无法读取记录','请稍后点击右上角刷新重试。');}
  finally{if(epoch===state.epoch)$('#refresh-button').disabled=false;}
 }
-const driveNameSourceLabels={manual:'手动命名',ai_auto:'AI 相似匹配',ai_no_match:'暂无相似行程'};
+const driveNameSourceLabels={manual:'手动命名',auto:'起止点自动匹配',auto_no_match:'暂无匹配路线',manual_cleared:'已手动清除',ai_auto:'起止点自动匹配',ai_no_match:'暂无匹配路线'};
 function renderDriveRenameBar(row){
  const presets=(state.summary?.trip_names||[]).filter(n=>n&&n!==row.custom_name).slice(0,8);
- const srcText=row.custom_name?(row.name_source==='ai_auto'?'来源：AI 自动匹配':'来源：手动命名'):(row.name_source==='ai_no_match'?'AI 暂未找到相似历史行程，可手动命名作为参考':'未命名 · 可手动命名，后续相似行程将自动沿用该名称');
- return `<section class="panel drive-rename-bar" data-drive-id="${row.id}"><div class="drive-rename-row"><input id="drive-name-input" class="search-input" type="text" maxlength="80" placeholder="为本次行程命名（如：上下班、接送家人）…" value="${esc(row.custom_name||'')}"><button type="button" class="button primary small-button" id="drive-name-save">保存名称</button><button type="button" class="button small-button" id="drive-name-ai">AI 匹配</button><button type="button" class="button small-button" id="drive-name-clear" ${row.custom_name?'':'hidden'}>清除</button></div>${presets.length?`<div class="drive-rename-presets"><span class="muted small">常用名称：</span>${presets.map(n=>`<button type="button" class="drive-preset-btn" data-drive-preset="${esc(n)}">${esc(n)}</button>`).join('')}</div>`:''}<p id="drive-name-status" class="small muted">${esc(srcText)}</p></section>`;
+ const isAuto=row.name_source==='auto'||row.name_source==='ai_auto';
+ const noMatch=row.name_source==='auto_no_match'||row.name_source==='ai_no_match';
+ const srcText=row.custom_name?(isAuto?'来源：起止点自动匹配':'来源：手动命名'):(row.name_source==='manual_cleared'?'已手动清除名称 · 可重新手动命名或点击起止点匹配':noMatch?'暂未匹配到相似起止点，可手动命名作为参考':'未命名 · 可手动命名，后续相同起止点行程将自动匹配');
+ return `<section class="panel drive-rename-bar" data-drive-id="${row.id}"><div class="drive-rename-row"><input id="drive-name-input" class="search-input" type="text" maxlength="80" placeholder="为本次行程命名（如：上下班、接送家人）…" value="${esc(row.custom_name||'')}"><button type="button" class="button primary small-button" id="drive-name-save">保存名称</button><button type="button" class="button small-button" id="drive-name-auto">起止点匹配</button><button type="button" class="button small-button" id="drive-name-clear" ${row.custom_name?'':'hidden'}>清除</button></div>${presets.length?`<div class="drive-rename-presets"><span class="muted small">常用名称：</span>${presets.map(n=>`<button type="button" class="drive-preset-btn" data-drive-preset="${esc(n)}">${esc(n)}</button>`).join('')}</div>`:''}<p id="drive-name-status" class="small muted">${esc(srcText)}</p></section>`;
 }
 async function saveDriveName(driveId,action,name=''){
- const bar=$(`.drive-rename-bar[data-drive-id="${driveId}"]`),st=$('#drive-name-status'),saveBtn=$('#drive-name-save'),aiBtn=$('#drive-name-ai'),clrBtn=$('#drive-name-clear'),inp=$('#drive-name-input');
+ const bar=$(`.drive-rename-bar[data-drive-id="${driveId}"]`),st=$('#drive-name-status'),saveBtn=$('#drive-name-save'),autoBtn=$('#drive-name-auto'),clrBtn=$('#drive-name-clear'),inp=$('#drive-name-input');
  if(!bar)return;
- [saveBtn,aiBtn,clrBtn].forEach(b=>{if(b)b.disabled=true;});
- if(st)st.textContent=action==='auto'?'正在对比历史已命名行程…':'正在保存行程名称…';
+ [saveBtn,autoBtn,clrBtn].forEach(b=>{if(b)b.disabled=true;});
+ if(st)st.textContent=action==='auto'?'正在比对历史起止地点…':'正在保存行程名称…';
  try{
-  const data=await fetchAi('/api/ai/drive-name',{method:'POST',body:JSON.stringify({car:state.car,drive_id:driveId,action,name})});
-  if(data.quota_exceeded){
-   const msg=`${data.quota?.reason||'OpenRouter 暂时不可用'}${quotaMeta(data.quota)?' · '+quotaMeta(data.quota):''}`;
-   if(st)st.textContent=msg;toast(msg);return;
-  }
+  const data=await fetchAi('/api/drive-name',{method:'POST',body:JSON.stringify({car:state.car,drive_id:driveId,action,name})});
   if(action==='auto'&&!data.matched){
-   const msg=data.reason||'暂无相似历史行程，可手动命名作为参考';
+   const msg=data.reason||'暂未匹配到相似起止点，可手动命名作为参考';
    if(st)st.textContent=msg;
    for(const list of [state.records?.rows,state.summary?.recent_drives]){
-    const hit=list?.find(r=>r.id===driveId);if(hit)hit.name_source='ai_no_match';
+    const hit=list?.find(r=>r.id===driveId);if(hit)hit.name_source='auto_no_match';
    }
    toast(msg);return;
   }
@@ -1027,14 +1369,16 @@ async function saveDriveName(driveId,action,name=''){
   if(inp)inp.value=newName||'';
   if(clrBtn)clrBtn.hidden=!newName;
   if($('#detail-title'))$('#detail-title').textContent=newName?`${newName} · #${driveId}`:`${sections.drives.name} #${driveId}`;
-  if(st)st.textContent=newName?(newSrc==='ai_auto'?`AI 匹配成功：${newName}${data.reason?'（'+data.reason+'）':''}`:`已保存手动名称：${newName}`):'已清除行程名称';
-  if(state.view==='overview'&&state.summary)overview();
+  const extra=data.reconciled_count?`（同步匹配 ${data.reconciled_count} 条历史相似行程）`:'';
+  if(st)st.textContent=newName?(newSrc==='auto'||newSrc==='ai_auto'?`匹配成功：${newName}${data.reason?'（'+data.reason+'）':''}`:`已保存手动名称：${newName}${extra}`):'已清除行程名称';
+  if(data.reconciled_count&&state.view==='drives')loadView(true);
+  else if(state.view==='overview'&&state.summary)overview();
   else if(state.view==='drives'||state.view==='positions')renderRecords();
   else if(state.view==='listening'&&state.listeningData)renderListeningView(state.listeningData);
  }catch(err){
   if(st)st.textContent=err.message;toast(err.message);
  }finally{
-  [saveBtn,aiBtn,clrBtn].forEach(b=>{if(b)b.disabled=false;});
+  [saveBtn,autoBtn,clrBtn].forEach(b=>{if(b)b.disabled=false;});
  }
 }
 function fieldValue(key,value){
@@ -1053,32 +1397,35 @@ async function openRecord(kind,id){
  if(kind==='raw'){await openRawRecord(id);return;}
  stopDriveReplay();
  let row=(state.records?.rows||[]).find(r=>r.id===id&&kind===state.view)||(kind==='drives'?state.summary?.recent_drives:state.summary?.recent_charging)?.find(r=>r.id===id);
- if(!row&&kind!=='drives')return;
+ if(!row&&!['drives','charging'].includes(kind))return;
  const epoch=++state.detailEpoch;
  let preloadedReplay=null;
- if(!row&&kind==='drives'){
-  $('#detail-title').textContent=`${sections.drives.name} #${id}`;$('#detail-eyebrow').textContent='RECORD DETAILS';$('#detail-body').innerHTML='<div class="loading-panel">正在读取行程详情…</div>';$('#detail-dialog').showModal();
-  try{preloadedReplay=await api('/api/drive-replay?'+new URLSearchParams({car:state.car,drive:id}));}
+ if(!row){
+  const isDrive=kind==='drives';
+  $('#detail-title').textContent=`${sections[kind].name} #${id}`;$('#detail-eyebrow').textContent='RECORD DETAILS';
+  $('#detail-body').innerHTML='<div class="loading-panel">正在读取记录…</div>';$('#detail-dialog').showModal();
+  const url=isDrive?'/api/drive-replay?':'/api/charge-replay?';
+  try{preloadedReplay=await api(url+new URLSearchParams({car:state.car,[isDrive?'drive':'session']:id}));}
   catch(e){if(epoch===state.detailEpoch)$('#detail-body').innerHTML=empty('详情读取失败',e.message);return;}
   if(epoch!==state.detailEpoch)return;
-  row=preloadedReplay?.drive;if(!row)return;
+  row=isDrive?preloadedReplay?.drive:preloadedReplay?.session;if(!row)return;
  }
  const avgSpd=kind==='drives'&&row.duration_min>0&&row.distance!=null?row.distance/(row.duration_min/60):null;
  const rangeDelta=kind==='drives'&&row.start_rated_range_km!=null&&row.end_rated_range_km!=null?row.start_rated_range_km-row.end_rated_range_km:null;
- $('#detail-title').textContent=kind==='drives'&&row.custom_name?`${row.custom_name} · #${id}`:`${sections[kind].name} #${id}`;$('#detail-eyebrow').textContent='RECORD DETAILS';$('#detail-body').innerHTML=`${kind==='drives'?`<div class="detail-overview detail-overview-six">${[['行驶距离',row.distance,'km'],['行驶时长',row.duration_min,'分钟'],['最高车速',row.speed_max,'km/h'],['平均车速',avgSpd,'km/h'],['峰值输出 / 回收',row.power_max!=null?`${fmt(row.power_max,0)} / ${fmt(row.power_min,0)}`:null,'kW'],['续航消耗',rangeDelta,'km']].map(([n,v,u])=>`<div class="detail-metric"><div class="metric-name">${n}</div><div class="metric-value">${typeof v==='string'?esc(v):fmt(v)}<small>${u}</small></div></div>`).join('')}</div><div class="drive-places"><span><strong>出发：</strong>${esc(row.start_location||'未记录地址')}</span><span><strong>到达：</strong>${esc(row.end_location||'未记录地址')}</span></div>${renderDriveRenameBar(row)}<div id="detail-extra"><div class="loading-panel">正在读取详细行程与事件…</div></div>`:kind==='charging'?`<div class="detail-overview">${[['充入电量',row.charge_energy_added,'kWh'],['充电时长',row.duration_min,'分钟'],['充电费用',row.cost,'元']].map(([n,v,u])=>`<div class="detail-metric"><div class="metric-name">${n}</div><div class="metric-value">${fmt(v)}<small>${u}</small></div></div>`).join('')}</div><div id="detail-extra"></div>`:kind==='positions'?`<div id="detail-extra">${route([row],'detail-route')}</div>`:''}<h3 class="detail-section-title">全部已保存字段 <span class="muted">· ${Object.keys(row).length} 项</span></h3>${fields(row)}`;
+ $('#detail-title').textContent=kind==='drives'&&row.custom_name?`${row.custom_name} · #${id}`:`${sections[kind].name} #${id}`;$('#detail-eyebrow').textContent='RECORD DETAILS';$('#detail-body').innerHTML=`${kind==='drives'?`<div class="detail-overview detail-overview-six">${[['行驶距离',row.distance,'km'],['行驶时长',row.duration_min,'分钟'],['最高车速',row.speed_max,'km/h'],['平均车速',avgSpd,'km/h'],['峰值输出 / 回收',drivePowerPeaks(row),'kW'],['续航消耗',rangeDelta,'km']].map(([n,v,u])=>`<div class="detail-metric"><div class="metric-name">${n}</div><div class="metric-value">${typeof v==='string'?esc(v):fmt(v)}<small>${u}</small></div></div>`).join('')}<div class="detail-metric"><div class="metric-name">表显达成率</div><div class="metric-value">${ratedRangeBadge(row)}</div></div></div><div class="drive-places"><span><strong>出发：</strong>${esc(row.start_location||'未记录地址')}</span><span><strong>到达：</strong>${esc(row.end_location||'未记录地址')}</span></div>${renderDriveRenameBar(row)}<div id="detail-extra"><div class="loading-panel">正在读取详细行程与事件…</div></div>`:kind==='charging'?`<div class="detail-overview">${[['充入电量',row.charge_energy_added,'kWh'],['充电时长',row.duration_min,'分钟'],['充电费用',row.cost,'元']].map(([n,v,u])=>`<div class="detail-metric"><div class="metric-name">${n}</div><div class="metric-value">${fmt(v)}<small>${u}</small></div></div>`).join('')}</div><div id="detail-extra"></div>`:kind==='positions'?`<div id="detail-extra">${route([row],'detail-route')}</div>`:''}<h3 class="detail-section-title">全部已保存字段 <span class="muted">· ${Object.keys(row).length} 项</span></h3>${fields(row)}`;
  if(!preloadedReplay)$('#detail-dialog').showModal();
- if(kind==='drives')mountDriveAnalysis(state.car,id);
+ if(kind==='drives')mountDriveAnalysis(state.car,row);
  if(kind==='positions')mountRouteMap('detail-route',[row]);else destroyRouteMap('detail-route');
  try{
   if(kind==='drives'){
    const replay=preloadedReplay||await api('/api/drive-replay?'+new URLSearchParams({car:state.car,drive:id}));if(epoch!==state.detailEpoch)return;
    const pts=replay.points||[],media=replay.media_events||[];
    const events=buildDriveEvents(replay);
-   $('#detail-extra').innerHTML=`<h3 class="detail-section-title">行程轨迹与车速</h3>${route(pts,'detail-route',media.length)}${renderReplayPanel(pts,events)}<h3 class="detail-section-title">车速变化</h3>${chart(pts,'speed','detail-chart')}<p class="small muted">共 ${fmt(replay.total,0)} 条位置采样 · <a class="link-accent" href="/api/export?${esc(new URLSearchParams({car:state.car,kind:'positions',drive:id}))}">导出全部行程采样 ↗</a></p>`;
-   mountRouteMap('detail-route',pts,media);attachChartHover($('#detail-chart'),pts,'speed');mountDriveReplay(pts,events,replay.drive);
+   $('#detail-extra').innerHTML=`${JournalEnergy.detail(replay.energy,replay.drive)}${renderComfortPanel(replay.comfort,true)}<h3 class="detail-section-title">行程轨迹与车速</h3>${route(pts,'detail-route',media.length)}${renderReplayPanel(pts,events)}${!pts.length&&replay.comfort?renderComfortEvents(replay.comfort):''}<h3 class="detail-section-title">车速变化</h3>${chart(pts,'speed','detail-chart')}<p class="small muted">共 ${fmt(replay.total,0)} 条位置采样 · <a class="link-accent" href="/api/export?${esc(new URLSearchParams({car:state.car,kind:'positions',drive:id}))}">导出全部行程采样 ↗</a></p>`;
+   mountRouteMap('detail-route',pts,media);JournalEnergy.attachMap(routeMaps.get('detail-route'),replay);attachChartHover($('#detail-chart'),pts,'speed');mountDriveReplay(pts,events,replay.drive);
   }else if(kind==='charging'){
    $('#detail-extra').innerHTML='<div class="loading-panel">正在读取充电曲线与采样…</div>';
-   const data=await api('/api/charge-replay?'+new URLSearchParams({car:state.car,session:id}));if(epoch!==state.detailEpoch)return;
+   const data=preloadedReplay||await api('/api/charge-replay?'+new URLSearchParams({car:state.car,session:id}));if(epoch!==state.detailEpoch)return;
    const pts=data.points||[],rows=data.rows||[];
    state.chargeDetail={points:pts,total:data.total||rows.length,metric:'combo'};
    const exportUrl=`/api/export?${esc(new URLSearchParams({car:state.car,kind:'charges',session:id}))}`;
@@ -1093,13 +1440,14 @@ async function init(){
  try{const session=await api('/api/session');if(!session.authenticated){showLogin();return;}await start();}catch(e){showLogin();$('#login-error').textContent=e.message;}
 }
 async function start(){
+ Journal.leave();state.records=null;state.summary=null;
  const data=await api('/api/bootstrap');state.cars=data.cars;state.labels=data.labels;state.car=state.cars[0]?.id||null;
  $('#car-select').innerHTML=state.cars.map(c=>`<option value="${c.id}">${esc(carTitle(c))}</option>`).join('')||'<option>尚无车辆</option>';
- $('#login-screen').hidden=true;$('#application').hidden=false;state.view=sections[location.hash.slice(1)]?location.hash.slice(1):'overview';setRange();await loadView();
+ $('#login-screen').hidden=true;$('#application').hidden=false;state.view=Object.hasOwn(sections,location.hash.slice(1))?location.hash.slice(1):'overview';setRange();await loadView();
 }
 $('#login-form').addEventListener('submit',async e=>{e.preventDefault();const button=e.currentTarget.querySelector('button');button.disabled=true;$('#login-error').textContent='';try{await api('/api/login',{method:'POST',body:JSON.stringify({username:$('#username').value,password:$('#password').value})});$('#password').value='';await start();}catch(e){$('#login-error').textContent=e.message;}finally{button.disabled=false;}});
 $('#logout-button').addEventListener('click',async()=>{try{await api('/api/logout',{method:'POST',body:'{}'});}finally{showLogin();}});
-$('#car-select').addEventListener('change',()=>{state.car=Number($('#car-select').value);state.page=1;loadView();});
+$('#car-select').addEventListener('change',()=>{state.car=Number($('#car-select').value);state.page=1;state.summary=null;state.records=null;state.batteryHealth=null;state.routeDrive='latest';state.q='';loadView();});
 $('#range-select').addEventListener('change',()=>{if($('#range-select').value==='custom'){$('#custom-dates').hidden=false;$('#date-from').value=state.from;$('#date-to').value=state.to;return;}setRange();loadView();});
 $('#apply-dates').addEventListener('click',()=>{if($('#date-from').value&&$('#date-to').value&&$('#date-from').value>$('#date-to').value){toast('开始日期不能晚于结束日期');return;}setRange();loadView();});
 $('#refresh-button').addEventListener('click',()=>loadView(true));
@@ -1107,9 +1455,13 @@ $('#mobile-logout').addEventListener('click',()=>$('#logout-button').click());
 $('.mobile-dock').addEventListener('click',e=>{if(e.target.closest('a'))$('#mobile-more').open=false;});
 $('#menu-button').addEventListener('click',()=>$('#sidebar').classList.toggle('open'));
 $('#navigation').addEventListener('click',()=>$('#sidebar').classList.remove('open'));
-window.addEventListener('hashchange',()=>{const view=location.hash.slice(1);if(!sections[view])return;state.view=view;state.page=1;state.q='';$('#mobile-more').open=false;window.scrollTo({top:0,behavior:'instant'});loadView();});
-$('#close-detail').addEventListener('click',()=>{$('#detail-dialog').close();stopDriveReplay();destroyRouteMap('detail-route');state.detailEpoch++;});
-$('#detail-dialog').addEventListener('click',e=>{if(e.target===$('#detail-dialog')){const box=e.target.getBoundingClientRect();if(e.clientX<box.left||e.clientX>box.right||e.clientY<box.top||e.clientY>box.bottom){e.target.close();stopDriveReplay();destroyRouteMap('detail-route');state.detailEpoch++;}}});
+window.addEventListener('hashchange',()=>{const view=location.hash.slice(1);if(!Object.hasOwn(sections,view))return;if($('#detail-dialog').open)$('#detail-dialog').close();state.view=view;state.page=1;state.q='';$('#mobile-more').open=false;window.scrollTo({top:0,behavior:'instant'});loadView();});
+$('#close-detail').addEventListener('click',()=>$('#detail-dialog').close());
+$('#detail-dialog').addEventListener('close',()=>{
+ if($('#detail-dialog').open)return;
+ stopDriveReplay();destroyRouteMap('detail-route');state.detailEpoch++;
+});
+$('#detail-dialog').addEventListener('click',e=>{if(e.target===$('#detail-dialog')){const box=e.target.getBoundingClientRect();if(e.clientX<box.left||e.clientX>box.right||e.clientY<box.top||e.clientY>box.bottom)e.target.close();}});
 document.addEventListener('click',e=>{
  const modeBtn=e.target.closest('.amap-modes button[data-map-mode]');
  if(modeBtn){const wrap=modeBtn.closest('.amap-modes');if(wrap)setRouteMapMode(wrap.dataset.mapId,modeBtn.dataset.mapMode);return;}
@@ -1141,6 +1493,8 @@ $('#view').addEventListener('click',e=>{
  const metric=e.target.closest('button[data-metric]');if(metric){state.metric=metric.dataset.metric;$('#trend-content').innerHTML=chart(state.series.points,state.metric);document.querySelectorAll('button[data-metric]').forEach(b=>b.classList.toggle('active',b.dataset.metric===state.metric));if($('#chart-label'))$('#chart-label').textContent=metricDefs[state.metric].name+' · '+metricDefs[state.metric].unit;attachChartHover($('#main-chart'),state.series.points,state.metric);return;}
  if(e.target.closest('#previous-page')){state.page=Math.max(1,state.page-1);loadView();return;}
  if(e.target.closest('#next-page')){state.page++;loadView();return;}
+ const link=e.target.closest('[data-open][data-id]');
+ if(link&&['drives','charging'].includes(link.dataset.open)){e.preventDefault();openRecord(link.dataset.open,Number(link.dataset.id));return;}
  const openDrive=e.target.closest('[data-open-drive]');if(openDrive){e.preventDefault();openRecord('drives',Number(openDrive.dataset.openDrive));return;}
  const row=e.target.closest('[data-kind][data-id]');if(row)openRecord(row.dataset.kind,Number(row.dataset.id));
 });
@@ -1151,8 +1505,11 @@ $('#view').addEventListener('input',e=>{
  if(e.target.id==='record-search'){state.q=e.target.value;state.page=1;clearTimeout(searchTimeout);searchTimeout=setTimeout(async()=>{const caret=e.target.selectionStart;await loadView(true);const input=$('#record-search');if(input){input.focus();if(input.type!=='search')input.setSelectionRange(caret,caret);}},600);}
 });
 $('#view').addEventListener('change',e=>{if(e.target.id==='route-drive-select'){state.routeDrive=e.target.value;const slot=$('#positions-route-slot');if(slot){const pts=positionsRoutePoints(),media=positionsMediaPoints();slot.innerHTML=route(pts,'route-plot',media.length);mountRouteMap('route-plot',pts,media);}return;}if(e.target.id==='source-select'){state.endpoint=e.target.value;state.page=1;loadView();return;}if(e.target.id==='page-size'){state.size=Number(e.target.value);state.page=1;loadView();}});
-setInterval(()=>{if(!$('#application').hidden&&document.visibilityState==='visible'&&!$('#detail-dialog').open&&!['INPUT','SELECT','TEXTAREA'].includes(document.activeElement?.tagName))loadView(true);},30000);
-document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&!$('#application').hidden&&!$('#detail-dialog').open)loadView(true);});
+setInterval(()=>{if(!$('#application').hidden&&document.visibilityState==='visible'&&!$('#detail-dialog').open&&!$('#refresh-button').disabled&&!$('#chat-send')?.disabled&&!['INPUT','SELECT','TEXTAREA'].includes(document.activeElement?.tagName))loadView(true);},30000);
+document.addEventListener('visibilitychange',()=>{
+ replayState.lastTick=null;
+ if(document.visibilityState==='visible'&&!$('#application').hidden&&!$('#detail-dialog').open)loadView(true);
+});
 
 sections.data={name:'全部数据',title:'官方接口数据',description:'完整原始记录、字段来源与采集运行状态。'};
 icons.data='M4 4h16v16H4z M8 8h8 M8 12h8 M8 16h5';
@@ -1265,14 +1622,18 @@ async function fetchAi(path,options={}){
  if(!r.ok&&!data.quota_exceeded)throw new Error(data.error||'AI 服务暂时不可用');
  return data;
 }
-async function mountDriveAnalysis(car,id){
+async function mountDriveAnalysis(car,drive){
+ const {id}=drive,eligible=driveScoreEligible(drive);
  $('#detail-extra').insertAdjacentHTML('beforebegin',`<section class="panel ai-card drive-analysis" id="drive-analysis" aria-labelledby="drive-analysis-title">
-  <div class="panel-head"><div><h2 id="drive-analysis-title">行程 AI 分析</h2><p class="drive-analysis-meta">基于本次行程的采样与告警</p></div>
-  <button class="button small-button" type="button" disabled>生成分析</button></div>
-  <div class="drive-analysis-status small muted" role="status">正在读取已保存的分析…</div><div class="ai-body" hidden></div>
+  <div class="panel-head"><div><h2 id="drive-analysis-title">行程 AI 分析与评分</h2><p class="drive-analysis-meta">驾驶平顺度与表显达成率</p></div>
+  ${eligible?'<button class="button small-button" type="button" disabled>生成分析</button>':''}</div>
+  <p class="drive-analysis-score" hidden></p>
+  <div class="drive-analysis-status small muted" role="status">${eligible?'正在读取已保存的分析…':'仅为已结束且至少 5 公里的行程评分'}</div><div class="ai-body" hidden></div>
  </section>`);
+ if(!eligible)return;
  const panel=$('#drive-analysis'),button=panel.querySelector('button');
  const status=panel.querySelector('[role="status"]'),body=panel.querySelector('.ai-body'),meta=panel.querySelector('.drive-analysis-meta');
+ const score=panel.querySelector('.drive-analysis-score');
  const scope=`drive:${id}`;
  const endpoint='/api/ai/insight';
  const active=()=>panel.isConnected&&$('#detail-dialog').open;
@@ -1281,7 +1642,25 @@ async function mountDriveAnalysis(car,id){
   insight=result;
   body.innerHTML=aiText(insight.content);
   body.hidden=false;
-  meta.textContent=`更新于 ${insight.updated_bj||when(insight.updated_at,true)} · ${insight.model||'OpenRouter'}`;
+  const value=insight.drive_score;
+  const reasons=insight.drive_deductions?.trim();
+  const scored=Number.isInteger(value)&&(value===100||!!reasons);
+  const source=insight.route_source;
+  score.hidden=false;
+  if(scored){
+   score.innerHTML=`<strong>${value} / 100</strong> <span>${source==='amap'?'参考高德路线':'依据车辆记录'}</span>`;
+   if(value<100)body.insertAdjacentHTML('afterbegin',`<div class="drive-deductions"><strong>扣分依据</strong><p>${esc(reasons)}</p></div>`);
+  }else{
+   score.textContent=Number.isInteger(value)?'重新生成以查看扣分依据':'有效数据不足，暂无法评分';
+  }
+  const row=state.view==='drives'&&state.records?.rows.find(r=>r.id===id);
+  if(row){
+   row.drive_score=scored?value:null;
+   row.drive_score_unavailable=!scored;
+   const badge=document.querySelector(`[data-drive-score="${Number(id)}"]`);
+   if(badge)badge.outerHTML=cell('drives','drive_score',row);
+  }
+  meta.textContent=`驾驶平顺度与表显达成率 · 更新于 ${insight.updated_bj||when(insight.updated_at,true)} · ${insight.model||'OpenRouter'}`;
   status.textContent='';
  }
  button.addEventListener('click',async()=>{
@@ -1304,22 +1683,144 @@ async function mountDriveAnalysis(car,id){
  }catch(error){if(active())status.textContent=error.message;}
  finally{button.disabled=false;button.textContent=insight?'重新生成':'生成分析';}
 }
-const replayState={timer:0,idx:0,playing:false,speed:2,points:[],events:[],drive:null,marker:null,halo:null};
+const replayState={frame:null,hudTimer:null,lastTick:null,lastHud:-Infinity,time:0,idx:0,hudIdx:-1,activeEvent:-1,playing:false,speed:2,targetSpeed:2,points:[],events:[],drive:null,path:null,ui:null,marker:null};
+function pauseDriveReplay(label='▶ 播放回放'){
+ const r=replayState;
+ if(r.frame!==null)cancelAnimationFrame(r.frame);
+ if(r.hudTimer!==null)clearInterval(r.hudTimer);
+ r.frame=null;r.hudTimer=null;r.lastTick=null;r.playing=false;
+ if(r.ui?.play)r.ui.play.textContent=label;
+}
 function stopDriveReplay(){
- replayState.playing=false;clearInterval(replayState.timer);replayState.timer=0;
- const rm=routeMaps.get('detail-route');
- if(rm&&replayState.marker){try{rm.map.removeLayer(replayState.marker);rm.map.removeLayer(replayState.halo);}catch{}}
- replayState.marker=null;replayState.halo=null;replayState.drive=null;
- const btn=$('#replay-play');if(btn)btn.textContent='▶ 播放回放';
+ pauseDriveReplay();
+ const r=replayState;
+ if(r.marker){r.marker.map.off('zoom viewreset',paintReplayMarker);r.marker.element.remove();}
+ Object.assign(r,{time:0,idx:0,hudIdx:-1,lastHud:-Infinity,activeEvent:-1,points:[],events:[],drive:null,path:null,ui:null,marker:null});
+}
+function prepareReplayPath(points,events,coordinatesByPoint){
+ const timestamps=points.map(p=>Date.parse(p.date));
+ const gaps=timestamps.slice(1).map((time,i)=>time-timestamps[i]);
+ const positive=gaps.filter(gap=>gap>0).sort((a,b)=>a-b);
+ const cadence=positive[positive.length>>1]||1000;
+ const times=new Float64Array(points.length),angles=new Float64Array(points.length),connected=new Uint8Array(points.length);
+ const coords=points.map(p=>p.latitude!=null&&p.longitude!=null&&Number.isFinite(Number(p.latitude))&&Number.isFinite(Number(p.longitude))
+  ?coordinatesByPoint?.get(p)??wgs84ToGcj02(p.latitude,p.longitude):null);
+ for(let i=0;i<points.length-1;i++){
+  const gap=gaps[i];
+  times[i+1]=times[i]+(gap>0?Math.max(48,Math.min(1200,320*gap/cadence)):320);
+  if(coords[i]&&coords[i+1]&&!(gap>Math.max(15000,8*cadence)))connected[i]=1;
+ }
+ bridgeReplayCoordinates(points,coords,connected,times);
+ for(let i=0;i<points.length-1;i++){
+  if(connected[i]&&sameReplayCoordinates(coords[i],coords[i+1])&&Number(points[i].speed)>2&&Number(points[i+1].speed)>2)connected[i]=0;
+ }
+ const motion=buildReplayMotion(coords,connected);
+ const motionSpeeds=paceReplayMovement(points,motion.segments,times);
+ let heading=null;
+ for(let i=0;i<points.length-1;i++){
+  angles[i]=heading??0;
+  if(!connected[i]||sameReplayCoordinates(coords[i],coords[i+1]))continue;
+  const [latitude,longitude]=coords[i],[nextLat,nextLon]=coords[i+1];
+  const bearing=calcBearing({latitude,longitude},{latitude:nextLat,longitude:nextLon});
+  if(heading===null)angles.fill(bearing,0,i);
+  heading=heading===null?bearing:heading+((bearing-heading)%360+540)%360-180;
+  angles[i]=heading;
+ }
+ if(angles.length)angles[angles.length-1]=heading??0;
+ const eventAt=new Int32Array(points.length).fill(-1);
+ events.forEach((event,i)=>{if(event.idx>=0&&event.idx<eventAt.length)eventAt[event.idx]=i;});
+ for(let i=1;i<eventAt.length;i++)eventAt[i]=Math.max(eventAt[i],eventAt[i-1]);
+ const powers=new Array(points.length);
+ let lastPower=null;
+ for(let i=0;i<points.length;i++){
+  const raw=points[i]?.power;
+  if(raw!=null&&raw!==''&&Number.isFinite(Number(raw)))lastPower=Number(raw);
+  powers[i]=lastPower;
+ }
+ return {times,angles,connected,coords,eventAt,motionSpeeds,motion,powers};
+}
+function sameReplayCoordinates(a,b){return a?.[0]===b?.[0]&&a?.[1]===b?.[1];}
+function bridgeReplayCoordinates(points,coords,connected,times){
+ for(let first=0;first<points.length-1;){
+  let last=first;
+  while(connected[last]&&sameReplayCoordinates(coords[first],coords[last+1]))last++;
+  if(last>first&&connected[last]){
+   let anchor=first;
+   for(let i=first;i<=last;i++){
+    if(points[i].speed!=null&&Number(points[i].speed)<=1)anchor=i;
+   }
+   const moving=points.slice(anchor,last+2).some(p=>Number(p.speed)>2);
+   if(moving){
+    const a=coords[anchor],b=coords[last+1],span=times[last+1]-times[anchor];
+    for(let i=anchor+1;i<=last;i++){
+     const u=(times[i]-times[anchor])/span;
+     coords[i]=[a[0]+(b[0]-a[0])*u,a[1]+(b[1]-a[1])*u];
+    }
+   }
+  }
+  first=last+1;
+ }
+}
+function replayDistance(a,b){
+ const lonScale=Math.cos((a[0]+b[0])*Math.PI/360);
+ return Math.hypot(b[0]-a[0],(b[1]-a[1])*lonScale);
+}
+function replayCorner(a,b,c){
+ const incoming=replayDistance(a,b),outgoing=replayDistance(b,c);
+ if(!incoming||!outgoing||replayDistance(a,c)>(incoming+outgoing)*.997)return null;
+ const trim=Math.min(incoming*.25,outgoing*.25,8/111320);
+ const entry=b.map((value,i)=>value+(a[i]-value)*trim/incoming);
+ const exit=b.map((value,i)=>value+(c[i]-value)*trim/outgoing);
+ return Array.from({length:9},(_,i)=>{
+  const u=i/8,v=1-u;
+  return [v*v*entry[0]+2*u*v*b[0]+u*u*exit[0],v*v*entry[1]+2*u*v*b[1]+u*u*exit[1]];
+ });
+}
+function buildReplayMotion(coords,connected){
+ const corners=coords.map((p,i)=>connected[i-1]&&connected[i]?replayCorner(coords[i-1],p,coords[i+1]):null);
+ const nodes=coords.map((p,i)=>corners[i]?.[4]??p);
+ const segments=coords.map((_,i)=>{
+  if(!connected[i])return null;
+  const vertices=[...(corners[i]?.slice(4)??[nodes[i]]),...(corners[i+1]?.slice(0,5)??[nodes[i+1]])];
+  const offsets=new Float64Array(vertices.length);
+  for(let j=1;j<vertices.length;j++)offsets[j]=offsets[j-1]+replayDistance(vertices[j-1],vertices[j]);
+  return {vertices,offsets,length:offsets[offsets.length-1]};
+ });
+ return {nodes,segments};
+}
+function paceReplayMovement(points,segments,times){
+ let totalSpeed=0,count=0;
+ for(const point of points){
+  const speed=Number(point.speed);
+  if(Number.isFinite(speed)&&speed>0){totalSpeed+=speed;count++;}
+ }
+ const fallback=count?totalSpeed/count:30;
+ const speeds=Float64Array.from(points,p=>Math.max(4,p.speed!=null&&Number.isFinite(Number(p.speed))?Number(p.speed):fallback));
+ const weights=Float64Array.from(segments,(segment,i)=>segment?2*segment.length/(speeds[i]+speeds[i+1]):0);
+ for(let first=0;first<weights.length-1;){
+  if(!weights[first]){first++;continue;}
+  let end=first,total=0;
+  while(weights[end]>0)total+=weights[end++];
+  const start=times[first],span=times[end]-start;
+  let elapsed=0;
+  for(let i=first;i<end-1;i++){
+   elapsed+=weights[i];
+   times[i+1]=start+span*elapsed/total;
+  }
+  first=end;
+ }
+ return speeds;
 }
 function buildDriveEvents(replay){
  const d=replay.drive||{},pts=replay.points||[],states=replay.states||[],alerts=replay.alerts||[],media=replay.media_events||[];
- const evs=[];
+ const evs=[],samples=pts.map((p,i)=>({time:Date.parse(p.date),i})).filter(p=>Number.isFinite(p.time));
  const findIdx=ts=>{
-  if(!pts.length||!ts)return 0;
-  const t=new Date(ts).getTime();let best=0,diff=Infinity;
-  for(let i=0;i<pts.length;i++){const dt=Math.abs(new Date(pts[i].date).getTime()-t);if(dt<diff){diff=dt;best=i;}}
-  return best;
+  const t=Date.parse(ts);
+  if(!samples.length||!Number.isFinite(t))return 0;
+  let lo=0,hi=samples.length-1;
+  while(lo<hi){const mid=(lo+hi)>>1;if(samples[mid].time<t)lo=mid+1;else hi=mid;}
+  const a=samples[Math.max(0,lo-1)],b=samples[lo];
+  return Math.abs(t-a.time)<=Math.abs(t-b.time)?a.i:b.i;
  };
  evs.push({type:'start',tag:'出发',title:`从 ${d.start_location||'未记录起点'} 出发`,time:d.start_date,idx:0});
  for(const st of states){
@@ -1344,6 +1845,9 @@ function buildDriveEvents(replay){
   const src=m.source?`（${mediaSourceLabel(m.source)}）`:'';
   evs.push({type:'media',tag:'车机听歌',title:`♪ ${m.title||'未知曲目'}${who}${src}`,time:m.date,idx:findIdx(m.date)});
  }
+ for(const e of replay.comfort?.events||[]){
+  evs.push({type:'comfort',tag:'舒适设备',title:comfortEventLabel(e),time:e.at,idx:findIdx(e.at)});
+ }
  if(d.end_date)evs.push({type:'end',tag:'到达终点',title:`到达 ${d.end_location||'未记录终点'}（共 ${fmt(d.distance)} km）`,time:d.end_date,idx:Math.max(0,pts.length-1)});
  evs.sort((a,b)=>new Date(a.time)-new Date(b.time));
  return evs;
@@ -1358,71 +1862,837 @@ function renderReplayPanel(pts,events){
  <h4 class="detail-section-title">行程事件时间线 <span class="muted">· ${events.length} 个节点（点击跳转到对应时刻）</span></h4>
  <div class="drive-timeline" id="drive-timeline">${events.map((ev,i)=>`<button type="button" class="timeline-row type-${ev.type}" data-replay-idx="${ev.idx}" data-ev-idx="${i}"><span class="timeline-time">${esc(when(ev.time,true))}</span><span class="timeline-tag">${esc(ev.tag)}</span><span class="timeline-title">${esc(ev.title)}</span></button>`).join('')}</div></section>`;
 }
+function replayHudValues(p){
+ return [when(p.date,true),fmt(p.speed),fmt(p.power,0),fmt(p.battery_level,0),fmt(p.rated_battery_range_km),fmt(p.elevation,0)];
+}
 function replayHudHtml(p){
- const pwr=Number(p.power||0),pct=Math.min(100,Math.round(Math.abs(pwr)/180*100)),isRegen=pwr<0;
- return [['时刻',when(p.date,true),''],['车速',fmt(p.speed),'km/h'],['功率',fmt(p.power,0),'kW'],['电量',fmt(p.battery_level,0),'%'],['续航',fmt(p.rated_battery_range_km),'km'],['海拔',fmt(p.elevation,0),'m']].map(([n,v,u])=>`<div><span>${n}</span><strong>${esc(v)}${u?`<small> ${u}</small>`:''}</strong></div>`).join('')+`<div class="replay-power-meter"><span>${isRegen?'动能回收':'动力输出'}</span><div class="power-bar-track"><i class="${isRegen?'is-regen':'is-drive'}" style="width:${pct}%"></i></div></div>`;
+ const values=replayHudValues(p);
+ return [['时刻',''],['车速','km/h'],['功率','kW'],['电量','%'],['续航','km'],['海拔','m']].map(([name,unit],i)=>`<div><span>${name}</span><strong data-replay-value>${esc(values[i])}${unit?`<small> ${unit}</small>`:''}</strong></div>`).join('')+`<div class="replay-power-meter"><span></span><div class="power-bar-track"><i></i></div></div>`;
 }
-function updateReplayFrame(idx){
- const pts=replayState.points;if(!pts.length)return;
- idx=Math.max(0,Math.min(pts.length-1,idx));replayState.idx=idx;
- const p=pts[idx],pPrev=pts[Math.max(0,idx-1)],pNext=pts[Math.min(pts.length-1,idx+1)];
- const bearing=calcBearing(pPrev,pNext);
- if($('#replay-slider'))$('#replay-slider').value=String(idx);
- if($('#replay-progress'))$('#replay-progress').textContent=`${idx+1} / ${pts.length}`;
- if($('#replay-hud'))$('#replay-hud').innerHTML=replayHudHtml(p);
- const rm=routeMaps.get('detail-route');
- if(rm&&typeof L!=='undefined'&&p.latitude!=null&&p.longitude!=null){
-  const gcj=wgs84ToGcj02(p.latitude,p.longitude),col=speedColor(p.speed);
-  const arrowHtml=`<div class="replay-arrow" style="transform:rotate(${bearing.toFixed(1)}deg)"><svg viewBox="0 0 24 24" width="22" height="22"><path d="M12 2L19 20L12 16L5 20Z" fill="${col}" stroke="#fff" stroke-width="2" stroke-linejoin="round"/></svg></div>`;
-  const arrowIcon=L.divIcon({className:'replay-arrow-wrap',html:arrowHtml,iconSize:[24,24],iconAnchor:[12,12]});
-  if(!replayState.marker){
-   replayState.halo=L.circleMarker(gcj,{radius:18,stroke:false,fillColor:col,fillOpacity:.22}).addTo(rm.map);
-   replayState.marker=L.marker(gcj,{icon:arrowIcon,zIndexOffset:600}).addTo(rm.map);
-  }else{
-   replayState.halo.setLatLng(gcj).setStyle({fillColor:col});
-   replayState.marker.setLatLng(gcj).setIcon(arrowIcon);
-  }
- }
- const evs=replayState.events;
- let activeEv=-1;
- for(let i=0;i<evs.length;i++){if(evs[i].idx<=idx)activeEv=i;}
- document.querySelectorAll('#drive-timeline .timeline-row').forEach((el,i)=>el.classList.toggle('is-active',i===activeEv));
- const banner=$('#replay-event-banner');
- if(banner){
-  if(activeEv>=0){const ev=evs[activeEv];banner.hidden=false;banner.className=`replay-event-banner type-${ev.type}`;banner.innerHTML=`<strong>${esc(ev.tag)}</strong><span>${esc(ev.title)}</span><small>${esc(when(ev.time,true))}</small>`;}
-  else banner.hidden=true;
- }
- updateFullscreenOverlay('detail-route');
+function replayFraction(path,idx,time){
+ return path.connected[idx]?(time-path.times[idx])/(path.times[idx+1]-path.times[idx]):0;
 }
-function mountDriveReplay(pts,events,drive){
+function replayMotionFraction(path,idx,time){
+ const u=replayFraction(path,idx,time),a=path.motionSpeeds[idx],b=path.motionSpeeds[idx+1];
+ // Integrate the interpolated speed so the marker crosses sample boundaries continuously.
+ return u*(2*a+(b-a)*u)/(a+b);
+}
+function replayVehicleSpeed(){
+ const {points,path,idx,time}=replayState,a=points[idx]?.speed,b=points[idx+1]?.speed;
+ if(a==null||b==null)return a;
+ return Number(a)+(Number(b)-Number(a))*replayFraction(path,idx,time);
+}
+function paintReplayMarker(elapsed){
+ const {marker,path,idx,time}=replayState;
+ if(!marker)return;
+ const {map,element,arrow}=marker,{motion,times,angles}=path;
+ const coord=motion.nodes[idx],segment=motion.segments[idx];
+ const visible=!!coord&&(segment||time===times[idx]);
+ if(element.hidden!==!visible)element.hidden=!visible;
+ if(!visible)return;
+ const zoom=map.getZoom(),origin=map.getPixelOrigin();
+ if(marker.zoom!==zoom){marker.zoom=zoom;marker.pixels=new Map();}
+ const project=point=>{
+  let pixel=marker.pixels.get(point);
+  if(!pixel){pixel=map.project(point,zoom);marker.pixels.set(point,pixel);}
+  return pixel;
+ };
+ let x,y,angle=marker.heading??angles[idx];
+ if(segment?.length){
+  const {vertices,offsets,length}=segment,distance=length*replayMotionFraction(path,idx,time);
+  let edge=1;
+  while(edge<offsets.length-1&&offsets[edge]<=distance)edge++;
+  const a=project(vertices[edge-1]),b=project(vertices[edge]),span=offsets[edge]-offsets[edge-1];
+  const u=span>0?(distance-offsets[edge-1])/span:0;
+  x=a.x+(b.x-a.x)*u;y=a.y+(b.y-a.y)*u;
+  const target=Math.atan2(b.x-a.x,a.y-b.y)*180/Math.PI;
+  const turn=((target-angle)%360+540)%360-180;
+  angle+=turn*(Number.isFinite(elapsed)?1-Math.exp(-elapsed/75):1);
+ }else{
+  ({x,y}=project(coord));
+ }
+ marker.heading=angle;
+ const position=`translate3d(${x-origin.x}px,${y-origin.y}px,0)`;
+ if(element.style.transform!==position)element.style.transform=position;
+ const rotation=`rotate(${angle%360}deg)`;
+ if(arrow.style.transform!==rotation)arrow.style.transform=rotation;
+ const speed=replayVehicleSpeed(),shade=speed==null?null:Math.round(speed);
+ if(marker.shade!==shade){marker.shade=shade;element.style.color=speedColor(shade);}
+}
+function paintReplaySpeed(){
+ const ui=replayState.ui,value=fmt(replayVehicleSpeed());
+ const node=ui.values[1];
+ if(node.nodeValue!==value)node.nodeValue=value;
+ if(ui.fullscreen&&!ui.fullscreen.hidden){
+  const live=ui.fullscreen.querySelector('[data-replay-live-speed]');
+  if(live&&live.textContent!==value)live.textContent=value;
+ }
+}
+function paintReplayDetails(){
+ const r=replayState,{idx,path,ui,points,events}=r;
+ if(idx===r.hudIdx)return;
+ r.hudIdx=idx;
+ ui.slider.value=String(idx);
+ ui.progress.textContent=`${idx+1} / ${points.length}`;
+ const p=points[idx],values=replayHudValues(p),power=path.powers?.[idx]??(Number(p.power)||0);
+ ui.values.forEach((node,i)=>{if(i!==1&&node.nodeValue!==values[i])node.nodeValue=values[i];});
+ ui.powerLabel.textContent=power<0?'动能回收':'动力输出';
+ ui.powerBar.className=power<0?'is-regen':'is-drive';
+ ui.powerBar.style.transform=`scaleX(${Math.min(1,Math.abs(power)/180)})`;
+ const active=path.eventAt[idx];
+ if(active!==r.activeEvent){
+  ui.rows[r.activeEvent]?.classList.remove('is-active');
+  ui.rows[active]?.classList.add('is-active');
+  r.activeEvent=active;
+  const ev=events[active],banner=ui.banner;
+  banner.hidden=!ev;
+  if(ev){banner.className=`replay-event-banner type-${ev.type}`;banner.innerHTML=`<strong>${esc(ev.tag)}</strong><span>${esc(ev.title)}</span><small>${esc(when(ev.time,true))}</small>`;}
+ }
+ syncReplayFullscreen(ui.fullscreen,p);
+}
+function seekDriveReplay(idx){
+ const r=replayState;
+ if(!r.path||!Number.isFinite(idx))return;
+ r.idx=Math.max(0,Math.min(r.points.length-1,Math.round(idx)));
+ r.time=r.path.times[r.idx];r.lastTick=null;
+ paintReplayMarker();paintReplayDetails();paintReplaySpeed();
+}
+function mountDriveReplay(points,events,drive){
  stopDriveReplay();
- replayState.points=pts||[];replayState.events=events||[];replayState.drive=drive||null;replayState.idx=0;
- if(replayState.points.length)updateReplayFrame(0);
+ if(!points.length)return;
+ const r=replayState,entry=routeMaps.get('detail-route'),hud=$('#replay-hud'),speed=Number($('#replay-speed').value)||2;
+ Object.assign(r,{points,events,drive,path:prepareReplayPath(points,events,entry?.coordinatesByPoint),speed,targetSpeed:speed,
+  ui:{play:$('#replay-play'),slider:$('#replay-slider'),progress:$('#replay-progress'),banner:$('#replay-event-banner'),
+   fullscreen:$('#detail-route-fs-info'),
+   values:Array.from(hud.querySelectorAll('[data-replay-value]'),el=>el.firstChild),powerLabel:hud.querySelector('.replay-power-meter span'),
+   powerBar:hud.querySelector('.power-bar-track i'),rows:document.querySelectorAll('#drive-timeline .timeline-row')}});
+ r.ui.play.disabled=points.length<2;
+ const map=entry?.map;
+ if(map&&r.path.coords.some(Boolean)){
+  const element=document.createElement('div');
+  element.className='replay-marker leaflet-zoom-hide';
+  element.setAttribute('aria-hidden','true');
+  element.innerHTML='<div class="replay-arrow"><svg viewBox="0 0 24 24" width="22" height="22"><path d="M12 2L19 20L12 16L5 20Z" fill="currentColor" stroke="#fff" stroke-width="2" stroke-linejoin="round"/></svg></div>';
+  map.getPane('markerPane').appendChild(element);
+  r.marker={map,element,arrow:element.firstElementChild,zoom:null,pixels:new Map(),heading:null,shade:undefined};
+  map.on('zoom viewreset',paintReplayMarker);
+ }
+ seekDriveReplay(0);
+}
+function advanceReplayClock(r,dt){
+ const change=r.speed-r.targetSpeed;
+ if(!change)return r.speed*dt;
+ const decay=Math.exp(-dt/140);
+ r.speed=r.targetSpeed+change*decay;
+ if(Math.abs(r.speed-r.targetSpeed)<.015)r.speed=r.targetSpeed;
+ return dt*r.targetSpeed+140*change*(1-decay);
+}
+function setReplaySpeed(value){
+ const r=replayState;
+ r.targetSpeed=Number(value)||2;
+ if(!r.playing)r.speed=r.targetSpeed;
+}
+function tickDriveReplay(now){
+ const r=replayState;
+ r.frame=null;
+ if(!r.playing)return;
+ if(!$('#detail-dialog')?.open){stopDriveReplay();return;}
+ const times=r.path.times,end=times[times.length-1];
+ const elapsed=r.lastTick===null?0:Math.min(64,Math.max(0,now-r.lastTick));
+ if(elapsed)r.time=Math.min(end,r.time+advanceReplayClock(r,elapsed));
+ r.lastTick=now;
+ while(r.idx+1<times.length&&times[r.idx+1]<=r.time)r.idx++;
+ paintReplayMarker(elapsed);
+ if(r.time===end){paintReplayDetails();paintReplaySpeed();pauseDriveReplay('▶ 重新播放');return;}
+ r.frame=requestAnimationFrame(tickDriveReplay);
 }
 function toggleDriveReplay(){
- if(!replayState.points.length)return;
- if(replayState.playing){
-  replayState.playing=false;clearInterval(replayState.timer);replayState.timer=0;
-  if($('#replay-play'))$('#replay-play').textContent='▶ 播放回放';
-  return;
- }
- if(replayState.idx>=replayState.points.length-1)replayState.idx=0;
- replayState.playing=true;
- if($('#replay-play'))$('#replay-play').textContent='⏸ 暂停回放';
- const stepMs=Math.max(40,Math.round(320/replayState.speed));
- replayState.timer=setInterval(()=>{
-  if(!replayState.playing||!$('#detail-dialog')?.open){stopDriveReplay();return;}
-  if(replayState.idx>=replayState.points.length-1){
-   replayState.playing=false;clearInterval(replayState.timer);replayState.timer=0;
-   if($('#replay-play'))$('#replay-play').textContent='▶ 重新播放';
-   return;
-  }
-  updateReplayFrame(replayState.idx+1);
- },stepMs);
+ const r=replayState;
+ if(r.points.length<2)return;
+ if(r.playing){pauseDriveReplay();paintReplayDetails();paintReplaySpeed();return;}
+ if(r.idx===r.points.length-1)seekDriveReplay(0);
+ r.playing=true;r.lastTick=null;
+ r.ui.play.textContent='⏸ 暂停回放';
+ r.hudTimer=setInterval(()=>{
+  if(document.hidden||!r.playing)return;
+  const now=performance.now();
+  if(now-r.lastHud>=90){paintReplayDetails();r.lastHud=now;}
+  paintReplaySpeed();
+ },50);
+ r.frame=requestAnimationFrame(tickDriveReplay);
 }
 function renderChatMessages(msgs){
  if(!msgs||!msgs.length)return '<div class="chat-empty">你可以向 AI 助手提问任何关于车辆状态、历史行程、充电养护或告警的问题。</div>';
- return msgs.map(m=>`<div class="chat-msg ${m.role==='user'?'is-user':'is-ai'}"><div class="chat-meta">${m.role==='user'?'我':'Tesla AI 助手'} · ${esc(m.time_bj||when(m.created_at,true))}</div><div class="chat-bubble">${aiText(m.content)}</div></div>`).join('');
+ return msgs.map(m=>`<div class="chat-msg ${m.role==='user'?'is-user':'is-ai'}"><div class="chat-meta">${m.role==='user'?'我':'Tesla AI 助手'} · ${esc(m.time_bj||when(m.created_at,true))}</div><div class="chat-bubble">${aiText(m.content)}${Journal.references(m)}</div></div>`).join('');
+}
+const ctrlCmdNames={
+ wake_up:'唤醒车辆',door_lock:'锁车门',door_unlock:'解锁车门',actuate_trunk:'开关前后备箱',window_control:'控制车窗',
+ set_sentry_mode:'哨兵模式',flash_lights:'闪灯寻车',honk_horn:'鸣笛寻车',remote_boombox:'外放音效',remote_start_drive:'远程免钥匙启动',
+ set_valet_mode:'代客模式',reset_valet_pin:'重置代客密码',speed_limit_set_limit:'设置限速上限',speed_limit_activate:'开启限速模式',
+ speed_limit_deactivate:'关闭限速模式',speed_limit_clear_pin:'清除限速密码',set_pin_to_drive:'驾驶密码开关',reset_pin_to_drive_pin:'重置驾驶密码',
+ guest_mode:'访客模式',auto_conditioning_start:'开启空调',auto_conditioning_stop:'关闭空调',set_temps:'设置空调温度',
+ set_climate_keeper_mode:'空调保持模式',set_preconditioning_max:'最大除霜预热',set_cabin_overheat_protection:'过热保护开关',
+ set_cop_temp:'过热保护温度',remote_seat_heater_request:'座椅加热',remote_seat_cooler_request:'座椅通风',
+ remote_auto_seat_climate_request:'自动座椅温控',remote_steering_wheel_heater_request:'方向盘加热开关',
+ remote_steering_wheel_heat_level_request:'方向盘加热挡位',set_bioweapon_mode:'生化防御模式',charge_start:'开始充电',
+ charge_stop:'停止充电',charge_port_door_open:'打开充电口',charge_port_door_close:'关闭充电口',set_charge_limit:'设置充电上限',
+ set_charging_amps:'设置充电电流',charge_standard:'日常充电上限',charge_max_range:'长途满电上限',set_scheduled_charging:'预约定时充电',
+ set_scheduled_departure:'预约按时出发',media_toggle_playback:'播放或暂停',media_next_track:'下一曲',media_prev_track:'上一曲',
+ media_volume_up:'增大音量',media_volume_down:'减小音量',navigation_gps_request:'发送导航坐标',share:'发送导航地址',
+ schedule_software_update:'预约软件更新',cancel_software_update:'取消软件更新',set_vehicle_name:'修改车辆名称'
+};
+const ctrlSvgIcons={
+ lock:'M7 11V7a5 5 0 0 1 10 0v4 M5 11h14v10H5z',
+ unlock:'M7 11V7a5 5 0 0 1 9.9-1 M5 11h14v10H5z',
+ trunk:'M4 15l2-6h11l3 4v4H4z M16 9l2-3 M7 17a1.5 1.5 0 1 0 0.01 0 M17 17a1.5 1.5 0 1 0 0.01 0',
+ frunk:'M20 15l-2-6H7l-3 4v4h16z M8 9L6 6 M7 17a1.5 1.5 0 1 0 0.01 0 M17 17a1.5 1.5 0 1 0 0.01 0',
+ ac:'M12 2v20 M4.9 7l14.2 10 M19.1 7L4.9 17',
+ flame:'M12 3c2.8 3.2 5 5.8 5 9a5 5 0 1 1-10 0c0-2.1 1-4.1 2.4-5.7.3 1.4 1.1 2.3 2.1 2.7-.2-2 .1-4 .5-6z',
+ defrost:'M4 16c2-5 4-8 8-8s6 3 8 8 M8 20v-3 M12 20v-4 M16 20v-3',
+ bio:'M12 3a3 3 0 0 1 2.6 4.5 M5.5 14a3 3 0 0 1 4.1-1.1 M18.5 14a3 3 0 0 0-4.1-1.1 M12 12m-2 0a2 2 0 1 0 4 0a2 2 0 1 0-4 0',
+ paw:'M12 13c-2.5 0-4.5 2-4.5 4.2 0 1.4 1.1 2.3 2.5 2.3 1.1 0 1.6-.4 2-.4s.9.4 2 .4c1.4 0 2.5-.9 2.5-2.3C16.5 15 14.5 13 12 13z M7.5 10.5m-1.3 0a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0-2.6 0 M10.5 7.5m-1.3 0a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0-2.6 0 M13.5 7.5m-1.3 0a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0-2.6 0 M16.5 10.5m-1.3 0a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0-2.6 0',
+ camp:'M3 20h18 L12 4 3 20z M10 20v-5l2-3 2 3v5',
+ seat:'M7 4v9a3 3 0 0 0 3 3h6l2 4 M6 19h10',
+ wheel:'M12 12m-8 0a8 8 0 1 0 16 0a8 8 0 1 0-16 0 M12 12m-2 0a2 2 0 1 0 4 0a2 2 0 1 0-4 0 M4.5 10h5 M14.5 10h5 M12 14v6',
+ sentry:'M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6z M12 12m-2.5 0a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0',
+ shield:'M12 3l7 3v6c0 4.5-3 7.8-7 9-4-1.2-7-4.5-7-9V6l7-3z',
+ window:'M4 5h16v14H4z M4 12h16 M12 5v7',
+ port:'M13 2L5 14h6l-1 8 9-13h-6z',
+ battery:'M3 7h15v10H3z M18 10h2v4h-2z M6 10v4 M9 10v4',
+ gauge:'M4 15a8 8 0 1 1 16 0 M12 15l4-5',
+ clock:'M12 12m-9 0a9 9 0 1 0 18 0a9 9 0 1 0-18 0 M12 7v5l3 2',
+ light:'M9 18h6 M10 21h4 M12 3a6 6 0 0 0-3.5 10.9c.7.5 1.1 1.3 1.2 2.1h4.6c.1-.8.5-1.6 1.2-2.1A6 6 0 0 0 12 3z',
+ horn:'M3 10v4h4l5 4V6L7 10H3z M16 9a4 4 0 0 1 0 6 M19 7a7 7 0 0 1 0 10',
+ speaker:'M4 9v6h4l5 4V5L8 9H4z M16 8.5a5 5 0 0 1 0 7',
+ volDown:'M4 9v6h4l5 4V5L8 9H4z M16 12h5',
+ volUp:'M4 9v6h4l5 4V5L8 9H4z M16 12h5 M18.5 9.5v5',
+ prev:'M19 20L9 12l10-8v16z M5 19V5',
+ play:'M8 5l11 7-11 7V5z',
+ next:'M5 4l10 8-10 8V4z M19 5v14',
+ media:'M9 18V5l12-2v13 M6 18a3 3 0 1 0 0.01 0 M18 16a3 3 0 1 0 0.01 0',
+ nav:'M3 11l18-8-8 18-2.5-7.5L3 11z',
+ download:'M12 3v12 M7 10l5 5 5-5 M5 20h14',
+ tag:'M4 12V4h8l8 8-8 8-8-8z M8.5 8.5h.01',
+ key:'M14 7a4 4 0 1 0 3.9 5H21v3h-2v2h-3v-5.1A4 4 0 0 0 14 7z',
+ wake:'M12 3v6 M7.5 6.5a7 7 0 1 0 9 0',
+ moon:'M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z',
+ refresh:'M20 11a8 8 0 1 0-2.3 5.7 M20 4v7h-7',
+ thermo:'M14 14.8V5a2 2 0 0 0-4 0v9.8a4 4 0 1 0 4 0z',
+ check:'M5 13l4 4L19 7',
+ x:'M6 6l12 12 M18 6L6 18',
+ alert:'M12 4l9 16H3z M12 10v4 M12 17h.01',
+ loader:'M12 3a9 9 0 1 0 9 9'
+};
+const ctrlCmdIcons={
+ wake_up:'wake',door_lock:'lock',door_unlock:'unlock',actuate_trunk:'trunk',window_control:'window',
+ set_sentry_mode:'sentry',flash_lights:'light',honk_horn:'horn',remote_boombox:'speaker',remote_start_drive:'key',
+ set_valet_mode:'shield',reset_valet_pin:'key',speed_limit_set_limit:'gauge',speed_limit_activate:'shield',
+ speed_limit_deactivate:'shield',speed_limit_clear_pin:'key',set_pin_to_drive:'key',reset_pin_to_drive_pin:'key',
+ guest_mode:'shield',auto_conditioning_start:'ac',auto_conditioning_stop:'ac',set_temps:'thermo',
+ set_climate_keeper_mode:'camp',set_preconditioning_max:'defrost',set_cabin_overheat_protection:'flame',
+ set_cop_temp:'thermo',remote_seat_heater_request:'seat',remote_seat_cooler_request:'seat',
+ remote_auto_seat_climate_request:'seat',remote_steering_wheel_heater_request:'wheel',
+ remote_steering_wheel_heat_level_request:'wheel',set_bioweapon_mode:'bio',charge_start:'bolt',
+ charge_stop:'bolt',charge_port_door_open:'port',charge_port_door_close:'port',set_charge_limit:'battery',
+ set_charging_amps:'bolt',charge_standard:'battery',charge_max_range:'battery',set_scheduled_charging:'clock',
+ set_scheduled_departure:'clock',media_toggle_playback:'play',media_next_track:'next',media_prev_track:'prev',
+ media_volume_up:'volUp',media_volume_down:'volDown',navigation_gps_request:'nav',share:'nav',
+ schedule_software_update:'download',cancel_software_update:'x',set_vehicle_name:'tag'
+};
+const ctrlIco=(name,cls='')=>`<span class="ctrl-ico ${cls}" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="${ctrlSvgIcons[name]||''}"/></svg></span>`;
+const ctrlCmdIco=(cmd,params={})=>{
+ if(cmd==='actuate_trunk'&&params?.which_trunk==='front')return ctrlIco('frunk');
+ if(cmd==='set_climate_keeper_mode'&&Number(params?.climate_keeper_mode)===2)return ctrlIco('paw');
+ if(cmd==='set_climate_keeper_mode'&&Number(params?.climate_keeper_mode)===3)return ctrlIco('camp');
+ return ctrlIco(ctrlCmdIcons[cmd]||'shield');
+};
+function renderControlLocked(title='远程控制中心已锁定',desc='进入专属控制页面、向车辆发送指令或升级授权前，请先验证控制密码。',btn='验证并进入控制室',iconName='control'){
+ return `<div class="ctrl-lock-wrap"><section class="ctrl-lock-card" id="control-lock-card"><div class="ctrl-lock-head"><div class="ctrl-lock-icon" aria-hidden="true">${icon(iconName)}</div><div><span class="ctrl-lock-badge">控制安全锁</span><h2>${esc(title)}</h2></div></div><p>${esc(desc)}</p><form id="control-unlock-form" class="ctrl-lock-form"><label for="control-password">控制密码</label><input id="control-password" name="password" type="password" inputmode="numeric" autocomplete="off" placeholder="请输入控制密码" required><p id="control-unlock-error" class="error-text" role="alert"></p><button type="submit" class="button primary" id="control-unlock-btn">${esc(btn)}</button></form></section></div>`;
+}
+function hhmmMinutes(val,fallback){
+ const [h,m]=String(val||'').split(':').map(Number);
+ return Number.isFinite(h)&&Number.isFinite(m)?Math.max(0,Math.min(1439,h*60+m)):fallback;
+}
+function renderControlCarStage(d,car){
+ const t=d.telemetry||{},l=d.latest||{},doors=t.doors||{},hvacOn=t.hvac_on===true,sentry=t.sentry_mode===true,locked=t.locked===true,port=t.charge_port_open===true;
+ const ft=!!doors.ft,rt=!!doors.rt;
+ const tempTxt=t.driver_temp!=null?`${fmt(t.driver_temp)}°C`:(l.inside_temp!=null?`${fmt(l.inside_temp)}°C`:'待机');
+ const socTxt=l.battery_level!=null?`${fmt(l.battery_level,0)}%`:'—';
+ const rangeTxt=l.rated_battery_range_km!=null?`${fmt(l.rated_battery_range_km,0)} km`:'—';
+ const inTxt=l.inside_temp!=null?`${fmt(l.inside_temp)}°C`:'—';
+ const outTxt=l.outside_temp!=null?`${fmt(l.outside_temp)}°C`:'—';
+ const busy=state.controlBusy;
+ return `<div class="ctrl-car-stage">
+  ${busy?'<div class="ctrl-stage-pulse"></div>':''}
+  <div class="ctrl-car-caption"><span>${ctrlIco('nav','is-sm')} 车身热点触控</span><span>${esc(carTitle(car))}</span></div>
+  <div class="ctrl-car-canvas">
+   <svg viewBox="0 0 280 340" aria-hidden="true">
+    <defs>
+     <linearGradient id="c2d-body" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#3c4452"/><stop offset="40%" stop-color="#1c2029"/><stop offset="100%" stop-color="#07090d"/></linearGradient>
+     <linearGradient id="c2d-glass" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#223142"/><stop offset="55%" stop-color="#0c131d"/><stop offset="100%" stop-color="#1b2838"/></linearGradient>
+     <linearGradient id="c2d-seat" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#2c3340"/><stop offset="100%" stop-color="#151922"/></linearGradient>
+    </defs>
+    <ellipse cx="140" cy="170" rx="92" ry="148" fill="none" stroke="${sentry?'#e82127':hvacOn?'#38bdf8':'#334155'}" stroke-opacity="0.48" stroke-width="1.5" stroke-dasharray="6 5"/>
+    <rect x="65" y="66" width="13" height="38" rx="4" fill="#0d1015" stroke="#475569"/><rect x="202" y="66" width="13" height="38" rx="4" fill="#0d1015" stroke="#475569"/>
+    <rect x="65" y="232" width="13" height="40" rx="4" fill="#0d1015" stroke="#475569"/><rect x="202" y="232" width="13" height="40" rx="4" fill="#0d1015" stroke="#475569"/>
+    <path d="M 92 26 C 114 19, 166 19, 188 26 C 200 32, 206 50, 206 72 C 209 86, 209 102, 205 114 L 205 224 C 209 238, 210 258, 205 276 C 203 300, 196 316, 184 321 C 164 327, 116 327, 96 321 C 84 316, 77 300, 75 276 C 70 258, 71 238, 75 224 L 75 114 C 71 102, 71 86, 74 72 C 74 50, 80 32, 92 26 Z" fill="url(#c2d-body)" stroke="#64748b" stroke-width="1.3"/>
+    <path d="M 94 31 C 114 24, 166 24, 186 31 L 180 77 L 100 77 Z" fill="${ft?'rgba(245,158,11,0.28)':'none'}" stroke="${ft?'#f59e0b':'#334155'}" stroke-width="1.2"/>
+    <path d="M 96 277 L 184 277 L 180 316 C 160 321, 120 321, 100 316 Z" fill="${rt?'rgba(245,158,11,0.28)':'none'}" stroke="${rt?'#f59e0b':'#334155'}" stroke-width="1.2"/>
+    <path d="M 96 82 C 118 75, 162 75, 184 82 L 190 122 C 160 116, 120 116, 90 122 Z" fill="url(#c2d-glass)" stroke="#3e4b5c"/>
+    <rect x="92" y="125" width="96" height="98" rx="14" fill="url(#c2d-glass)" stroke="#364252"/>
+    <path d="M 94 227 L 186 227 L 178 272 C 156 278, 124 278, 102 272 Z" fill="url(#c2d-glass)" stroke="#3e4b5c"/>
+    <g opacity="0.8">
+     <rect x="102" y="137" width="24" height="33" rx="6" fill="url(#c2d-seat)" stroke="#94a3b8" stroke-width="0.5"/>
+     <rect x="154" y="137" width="24" height="33" rx="6" fill="url(#c2d-seat)" stroke="#94a3b8" stroke-width="0.5"/>
+     <rect x="101" y="183" width="78" height="32" rx="8" fill="url(#c2d-seat)" stroke="#94a3b8" stroke-width="0.5"/>
+    </g>
+    <path d="M 84 42 C 88 32, 98 27, 109 27 M 196 42 C 192 32, 182 27, 171 27" fill="none" stroke="${!locked?'#f8fafc':'#64748b'}" stroke-width="2.6" stroke-linecap="round"/>
+    <path d="M 83 305 C 87 314, 98 318, 111 318 M 197 305 C 193 314, 182 318, 169 318" fill="none" stroke="${!locked?'#ef4444':'#7f1d1d'}" stroke-width="2.8" stroke-linecap="round"/>
+    <rect x="70" y="271" width="6" height="15" rx="2" fill="${port?'#34d399':'#2b313b'}" stroke="${port?'#6ee7b7':'#4b5563'}"/>
+    ${sentry?'<circle cx="140" cy="104" r="4.5" fill="#e82127"/>':''}
+    ${hvacOn?'<ellipse cx="140" cy="170" rx="30" ry="38" fill="#38bdf8" opacity="0.16"/>':''}
+   </svg>
+   <button type="button" class="ctrl-hotspot ${ft?'is-warn':''}" style="left:50%;top:11%" data-ctrl-cmd="actuate_trunk" data-ctrl-params='{"which_trunk":"front"}' data-ctrl-confirm="确认要远程弹开前备箱吗？前备箱开启后需手动合上。">${ctrlIco('frunk','is-sm')} 前备箱</button>
+   <button type="button" class="ctrl-hotspot" style="left:19%;top:16%" data-ctrl-cmd="flash_lights" data-ctrl-params="{}">${ctrlIco('light','is-sm')} 闪灯</button>
+   <button type="button" class="ctrl-hotspot ${locked?'is-active':'is-warn'}" style="left:50%;top:36%" data-ctrl-cmd="${locked?'door_unlock':'door_lock'}" data-ctrl-params="{}" ${locked?'data-ctrl-confirm="确认要远程解锁车门吗？"':''}>${ctrlIco(locked?'lock':'unlock','is-sm')} ${locked?'已锁车':'未锁车'}</button>
+   <button type="button" class="ctrl-hotspot ${hvacOn?'is-active':''}" style="left:50%;top:57%" data-ctrl-cmd="${hvacOn?'auto_conditioning_stop':'auto_conditioning_start'}" data-ctrl-params="{}">${ctrlIco('ac','is-sm')} 空调 ${esc(tempTxt)}</button>
+   <button type="button" class="ctrl-hotspot ${port?'is-active':''}" style="left:15%;top:80%" data-ctrl-cmd="${port?'charge_port_door_close':'charge_port_door_open'}" data-ctrl-params="{}">${ctrlIco('port','is-sm')} 充电口</button>
+   <button type="button" class="ctrl-hotspot ${rt?'is-warn':''}" style="left:50%;top:90%" data-ctrl-cmd="actuate_trunk" data-ctrl-params='{"which_trunk":"rear"}' data-ctrl-confirm="确认要开启或关闭后备箱吗？">${ctrlIco('trunk','is-sm')} 后备箱</button>
+  </div>
+  <div class="ctrl-stage-hud">
+   <div class="ctrl-hud-item">${ctrlIco('battery','is-sm')}<div class="ctrl-hud-meta"><strong>${esc(socTxt)}</strong><span>电量</span></div></div>
+   <div class="ctrl-hud-item">${ctrlIco('bolt','is-sm')}<div class="ctrl-hud-meta"><strong>${esc(rangeTxt)}</strong><span>表显续航</span></div></div>
+   <div class="ctrl-hud-item">${ctrlIco('thermo','is-sm')}<div class="ctrl-hud-meta"><strong>${esc(inTxt)}</strong><span>车内</span></div></div>
+   <div class="ctrl-hud-item">${ctrlIco('sun','is-sm')}<div class="ctrl-hud-meta"><strong>${esc(outTxt)}</strong><span>车外</span></div></div>
+  </div>
+ </div>`;
+}
+function renderControlView(){
+ const d=state.controlData;
+ if(!d||!d.unlocked)return renderControlLocked();
+ const car=currentCar(),t=d.telemetry||{},l=d.latest||{},st=d.state?.state||'unknown';
+ const drvTemp=Number(t.driver_temp??22),pasTemp=Number(t.passenger_temp??22),socLim=Number(t.charge_limit_soc??80);
+ const latVal=l.latitude??31.23,lonVal=l.longitude??121.47;
+ const locked=t.locked===true,hvacOn=t.hvac_on===true,sentry=t.sentry_mode===true,port=t.charge_port_open===true;
+ const tab=state.controlTab||'security',selSeat=Number(state.controlSeat||0),busy=state.controlBusy;
+ const oauthNeeded=!d.has_vehicle_cmds||!d.has_charging_cmds;
+ const last=state.controlLastResult;
+ const cmdBtn=(cmd,label,params={},cls='',confirmMsg='')=>`<button type="button" class="ctrl-btn ${cls}" data-ctrl-cmd="${cmd}" data-ctrl-params="${esc(JSON.stringify(params))}" ${confirmMsg?`data-ctrl-confirm="${esc(confirmMsg)}"`:''} ${busy?'disabled':''}>${ctrlCmdIco(cmd,params)}<span>${esc(label)}</span></button>`;
+ const cardHead=(icoName,badgeCls,title,statusText='',statusCls='')=>`<div class="ctrl-card-head"><div class="ctrl-card-title"><span class="ctrl-card-badge ${badgeCls}">${ctrlIco(icoName)}</span><h3>${esc(title)}</h3></div>${statusText?`<span class="ctrl-card-status ${statusCls}">${esc(statusText)}</span>`:''}</div>`;
+ const tabsHtml=[
+  ['security','常用与安全','shield'],
+  ['climate','空调与座舱','ac'],
+  ['charging','充电与日程','bolt'],
+  ['vehicle','影音与系统','media']
+ ].map(([k,n,ico])=>`<button type="button" class="ctrl-tab ${tab===k?'active':''}" data-ctrl-tab="${k}">${ctrlIco(ico,'is-sm')}<span>${n}</span></button>`).join('');
+
+ let body='';
+ if(tab==='security'){
+  body=`<div class="ctrl-grid">
+   <section class="panel ctrl-card">${cardHead('lock','is-sec','门锁与车窗控制',locked?'已锁车':'未锁车',locked?'is-ok':'is-warn')}<div class="ctrl-btn-grid">
+    ${cmdBtn('door_lock','锁车门',{},locked?'is-ok':'')}
+    ${cmdBtn('door_unlock','解锁车门',{},'is-danger','确认要远程解锁车门吗？')}
+    ${cmdBtn('actuate_trunk','开关后备箱',{which_trunk:'rear'},'is-accent','确认要开启或关闭后备箱吗？')}
+    ${cmdBtn('actuate_trunk','弹开前备箱',{which_trunk:'front'},'is-danger','确认要远程弹开前备箱吗？前备箱开启后需手动合上。')}
+    ${cmdBtn('window_control','车窗通风',{command:'vent'})}
+    ${cmdBtn('window_control','一键关窗',{command:'close'},'is-accent','确认要关闭全部车窗吗？将自动附带车辆当前坐标用于安全校验。')}
+   </div></section>
+   <section class="panel ctrl-card">${cardHead('sentry','is-sec','哨兵、寻车与外放音效',sentry?'哨兵开启':'未开启',sentry?'is-ok':'')}<div class="ctrl-btn-grid">
+    ${cmdBtn('set_sentry_mode','开启哨兵',{on:true},sentry?'is-ok':'is-accent')}
+    ${cmdBtn('set_sentry_mode','关闭哨兵',{on:false})}
+    ${cmdBtn('flash_lights','闪灯寻车')}
+    ${cmdBtn('honk_horn','鸣笛寻车')}
+   </div><form class="ctrl-form-row" data-ctrl-form="remote_boombox"><div class="ctrl-field"><label for="ctrl-boombox">外放扬声器音效</label><select id="ctrl-boombox" name="sound"><option value="0">趣味随机音效</option><option value="2000">定位提示音</option></select></div><button type="submit" class="ctrl-btn is-accent" ${busy?'disabled':''}>${ctrlIco('speaker')}<span>播放音效</span></button></form></section>
+   <section class="panel ctrl-card is-wide">${cardHead('gauge','is-sec','车速限制上限（公英里自动换算）','高速预设')}
+    <form class="ctrl-slider-box" data-ctrl-form="speed_limit_set_limit">
+     <div class="ctrl-slider-head"><label for="ctrl-limit-mph">目标限速</label><div class="ctrl-slider-readout"><button type="button" class="ctrl-step-btn" data-ctrl-step="#ctrl-limit-mph" data-step="-5">−</button><span class="ctrl-slider-val" data-ctrl-readout="speed">120 km/h</span><button type="button" class="ctrl-step-btn" data-ctrl-step="#ctrl-limit-mph" data-step="5">+</button></div></div>
+     <input id="ctrl-limit-mph" class="ctrl-range" name="limit_mph" type="range" min="50" max="120" step="1" value="75" data-ctrl-bind="speed">
+     <div class="ctrl-form-row" style="justify-content:space-between">
+      <div class="ctrl-presets"><button type="button" class="ctrl-chip" data-ctrl-preset="#ctrl-limit-mph" data-val="50">80 km/h (50 mph)</button><button type="button" class="ctrl-chip" data-ctrl-preset="#ctrl-limit-mph" data-val="62">100 km/h (62 mph)</button><button type="button" class="ctrl-chip is-active" data-ctrl-preset="#ctrl-limit-mph" data-val="75">120 km/h (75 mph)</button><button type="button" class="ctrl-chip" data-ctrl-preset="#ctrl-limit-mph" data-val="87">140 km/h (87 mph)</button></div>
+      <button type="submit" class="ctrl-btn is-accent" ${busy?'disabled':''}>${ctrlIco('gauge')}<span>设置限速上限</span></button>
+     </div>
+    </form>
+    <details class="ctrl-fold"><summary><span>${ctrlIco('key','is-sm')} 高级安防与密码设置（代客模式 / 驾驶 PIN / 限速开关 / 远程启动）</span><span>▾</span></summary><div class="ctrl-fold-body">
+     <div class="ctrl-btn-grid">${cmdBtn('remote_start_drive','远程免钥匙启动',{},'is-danger','确认要远程启动车辆吗？开启后短时间内无需钥匙即可挂挡行驶。')}${cmdBtn('guest_mode','开启访客模式',{enable:true},'','确认要开启访客模式吗？')}${cmdBtn('guest_mode','关闭访客模式',{enable:false})}</div>
+     <form class="ctrl-form-row" data-ctrl-form="valet"><div class="ctrl-field"><label for="ctrl-valet-pin">代客四位数字密码</label><input id="ctrl-valet-pin" name="password" maxlength="4" inputmode="numeric" placeholder="四位数字（开启时可填）"></div><button type="button" class="ctrl-btn is-accent" data-ctrl-valet="on" ${busy?'disabled':''}>${ctrlIco('shield')}<span>开启代客</span></button><button type="button" class="ctrl-btn" data-ctrl-valet="off" ${busy?'disabled':''}><span>关闭代客</span></button>${cmdBtn('reset_valet_pin','清除代客密码',{},'is-danger','确认清除代客密码吗？')}</form>
+     <form class="ctrl-form-row" data-ctrl-form="pin_drive"><div class="ctrl-field"><label for="ctrl-drive-pin">驾驶四位数字密码</label><input id="ctrl-drive-pin" name="password" maxlength="4" inputmode="numeric" placeholder="四位数字密码" required></div><button type="button" class="ctrl-btn is-danger" data-ctrl-pindrive="on" ${busy?'disabled':''}>${ctrlIco('key')}<span>开启驾驶密码</span></button><button type="button" class="ctrl-btn" data-ctrl-pindrive="off" ${busy?'disabled':''}><span>关闭驾驶密码</span></button>${cmdBtn('reset_pin_to_drive_pin','重置驾驶密码',{},'is-danger','确认重置驾驶密码吗？')}</form>
+     <form class="ctrl-form-row" data-ctrl-form="speed_pin"><div class="ctrl-field"><label for="ctrl-speed-pin">限速四位数字密码</label><input id="ctrl-speed-pin" name="pin" maxlength="4" inputmode="numeric" placeholder="四位数字密码" required></div><button type="button" class="ctrl-btn is-danger" data-ctrl-speedpin="activate" ${busy?'disabled':''}>${ctrlIco('shield')}<span>开启限速</span></button><button type="button" class="ctrl-btn" data-ctrl-speedpin="deactivate" ${busy?'disabled':''}><span>关闭限速</span></button><button type="button" class="ctrl-btn is-danger" data-ctrl-speedpin="clear" ${busy?'disabled':''}>${ctrlIco('x')}<span>清除密码</span></button></form>
+    </div></details>
+   </section>
+  </div>`;
+ }else if(tab==='climate'){
+  const seatMeta=[[0,'主驾座椅','前排左'],[1,'副驾座椅','前排右'],[2,'后排左侧','后排左'],[4,'后排中间','后排中'],[5,'后排右侧','后排右']];
+  const seatBtn=([id,name,pos])=>`<button type="button" class="ctrl-seat-btn ${selSeat===id?'active':''}" data-ctrl-seat="${id}">${ctrlIco('seat','is-sm')}<span>${name}</span><small>${pos}</small></button>`;
+  body=`<div class="ctrl-grid">
+   <section class="panel ctrl-card">${cardHead('thermo','','双区空调温度调节',`${fmt(drvTemp)}°C / ${fmt(pasTemp)}°C`,hvacOn?'is-on':'')}
+    <form class="ctrl-form-stack" data-ctrl-form="set_temps">
+     <div class="ctrl-slider-box">
+      <div class="ctrl-slider-head"><label for="ctrl-dtemp">主驾温度</label><div class="ctrl-slider-readout"><button type="button" class="ctrl-step-btn" data-ctrl-step="#ctrl-dtemp" data-step="-0.5">−</button><span class="ctrl-slider-val" data-ctrl-readout="dtemp">${fmt(drvTemp)}°C</span><button type="button" class="ctrl-step-btn" data-ctrl-step="#ctrl-dtemp" data-step="0.5">+</button></div></div>
+      <input id="ctrl-dtemp" class="ctrl-range" name="driver_temp" type="range" min="15" max="28" step="0.5" value="${esc(String(drvTemp))}" data-ctrl-bind="dtemp">
+      <div class="ctrl-slider-head"><label for="ctrl-ptemp">副驾温度</label><div class="ctrl-slider-readout"><button type="button" class="ctrl-step-btn" data-ctrl-step="#ctrl-ptemp" data-step="-0.5">−</button><span class="ctrl-slider-val" data-ctrl-readout="ptemp">${fmt(pasTemp)}°C</span><button type="button" class="ctrl-step-btn" data-ctrl-step="#ctrl-ptemp" data-step="0.5">+</button></div></div>
+      <input id="ctrl-ptemp" class="ctrl-range" name="passenger_temp" type="range" min="15" max="28" step="0.5" value="${esc(String(pasTemp))}" data-ctrl-bind="ptemp">
+     </div>
+     <div class="ctrl-form-row" style="justify-content:space-between">
+      <div class="ctrl-presets">${[18,20,22,24,26].map(tp=>`<button type="button" class="ctrl-chip ${drvTemp===tp&&pasTemp===tp?'is-active':''}" data-ctrl-temp-sync="${tp}">${tp}°C</button>`).join('')}</div>
+      <button type="submit" class="ctrl-btn is-accent" ${busy?'disabled':''}>${ctrlIco('thermo')}<span>应用温度</span></button>
+     </div>
+    </form>
+   </section>
+   <section class="panel ctrl-card">${cardHead('ac','','空调模式与座舱守护',hvacOn?'空调运行中':'已关闭',hvacOn?'is-on':'')}<div class="ctrl-btn-grid">
+    ${cmdBtn('auto_conditioning_start','开启空调',{},hvacOn?'is-on':'is-accent')}
+    ${cmdBtn('auto_conditioning_stop','关闭空调')}
+    ${cmdBtn('set_climate_keeper_mode','保持空调',{climate_keeper_mode:1},'is-accent')}
+    ${cmdBtn('set_climate_keeper_mode','宠物模式',{climate_keeper_mode:2},'is-accent')}
+    ${cmdBtn('set_climate_keeper_mode','露营模式',{climate_keeper_mode:3},'is-accent')}
+    ${cmdBtn('set_climate_keeper_mode','关闭保持',{climate_keeper_mode:0})}
+    ${cmdBtn('set_preconditioning_max','开启最大除霜',{on:true,manual_override:true})}
+    ${cmdBtn('set_preconditioning_max','关闭最大除霜',{on:false,manual_override:true})}
+    ${cmdBtn('set_bioweapon_mode','开启生化模式',{on:true,manual_override:true})}
+    ${cmdBtn('set_bioweapon_mode','关闭生化模式',{on:false,manual_override:true})}
+   </div></section>
+   <section class="panel ctrl-card">${cardHead('seat','','图形化座椅加热与通风','点选座位')}
+    <div class="ctrl-seat-cabin">
+     <div class="ctrl-seat-row is-front">${seatBtn(seatMeta[0])}${seatBtn(seatMeta[1])}</div>
+     <div class="ctrl-seat-row is-rear">${seatBtn(seatMeta[2])}${seatBtn(seatMeta[3])}${seatBtn(seatMeta[4])}</div>
+    </div>
+    <div class="ctrl-level-row">${[[0,'关闭'],[1,'一档'],[2,'二档'],[3,'三档']].map(([lv,lb])=>`<button type="button" class="ctrl-btn ${lv?'is-accent':''}" data-ctrl-seat-level="${lv}" ${busy?'disabled':''}>${ctrlIco(lv?'flame':'x','is-sm')}<span>${lb}加热</span></button>`).join('')}</div>
+    <div class="ctrl-form-row" style="justify-content:space-between">
+     <form class="ctrl-form-row" data-ctrl-form="remote_seat_cooler_request" style="flex:1"><div class="ctrl-field"><label for="ctrl-seat-c">前排通风</label><select id="ctrl-seat-c" name="seat_position"><option value="1">主驾座椅</option><option value="2">副驾座椅</option></select></div><div class="ctrl-field"><label for="ctrl-seat-cl">挡位</label><select id="ctrl-seat-cl" name="seat_cooler_level"><option value="0">关闭</option><option value="1">一档</option><option value="2">二档</option><option value="3" selected>三档</option></select></div><button type="submit" class="ctrl-btn" ${busy?'disabled':''}>${ctrlIco('ac')}<span>设置通风</span></button></form>
+    </div>
+    <form class="ctrl-form-row" data-ctrl-form="auto_seat"><div class="ctrl-field"><label for="ctrl-seat-a">自动座椅</label><select id="ctrl-seat-a" name="auto_seat_position"><option value="1">主驾座椅</option><option value="2">副驾座椅</option></select></div><button type="button" class="ctrl-btn is-accent" data-ctrl-autoseat="on" ${busy?'disabled':''}>${ctrlIco('seat')}<span>开启自动</span></button><button type="button" class="ctrl-btn" data-ctrl-autoseat="off" ${busy?'disabled':''}><span>关闭自动</span></button></form>
+   </section>
+   <section class="panel ctrl-card">${cardHead('wheel','','方向盘加热与过热保护','座舱舒适')}
+    <div class="ctrl-btn-grid">
+     ${cmdBtn('remote_steering_wheel_heater_request','开启方向盘加热',{on:true},'is-accent')}
+     ${cmdBtn('remote_steering_wheel_heater_request','关闭方向盘加热',{on:false})}
+     ${cmdBtn('remote_steering_wheel_heat_level_request','加热关闭',{level:0})}
+     ${cmdBtn('remote_steering_wheel_heat_level_request','加热低档',{level:1})}
+     ${cmdBtn('remote_steering_wheel_heat_level_request','加热高档',{level:3},'is-accent')}
+    </div>
+    <form class="ctrl-form-stack" data-ctrl-form="cop">
+     <div class="ctrl-form-row"><label class="ctrl-check"><input type="checkbox" id="ctrl-cop-fan">仅使用风扇通风</label><button type="button" class="ctrl-btn is-accent" data-ctrl-cop="on" ${busy?'disabled':''}>${ctrlIco('flame')}<span>开启过热保护</span></button><button type="button" class="ctrl-btn" data-ctrl-cop="off" ${busy?'disabled':''}><span>关闭过热保护</span></button></div>
+     <div class="ctrl-btn-grid">${cmdBtn('set_cop_temp','触发温度 30°C',{cop_temp:0})}${cmdBtn('set_cop_temp','触发温度 35°C',{cop_temp:1})}${cmdBtn('set_cop_temp','触发温度 40°C',{cop_temp:2})}</div>
+    </form>
+   </section>
+  </div>`;
+ }else if(tab==='charging'){
+  body=`<div class="ctrl-grid">
+   <section class="panel ctrl-card">${cardHead('port','is-chg','充电启停与充电口',port?'充电口已开启':'充电口关闭',port?'is-ok':'')}<div class="ctrl-btn-grid">
+    ${cmdBtn('charge_start','开始充电',{},'is-accent')}
+    ${cmdBtn('charge_stop','停止充电')}
+    ${cmdBtn('charge_port_door_open','打开充电口',{},port?'is-ok':'is-accent')}
+    ${cmdBtn('charge_port_door_close','关闭充电口')}
+    ${cmdBtn('charge_standard','日常充电模式')}
+    ${cmdBtn('charge_max_range','长途满电模式')}
+   </div></section>
+   <section class="panel ctrl-card">${cardHead('battery','is-chg','充电上限与交流电流',`${fmt(socLim,0)}%`,'is-ok')}
+    <form class="ctrl-slider-box" data-ctrl-form="set_charge_limit">
+     <div class="ctrl-slider-head"><label for="ctrl-soc-limit">充电上限</label><div class="ctrl-slider-readout"><button type="button" class="ctrl-step-btn" data-ctrl-step="#ctrl-soc-limit" data-step="-5">−</button><span class="ctrl-slider-val" data-ctrl-readout="soc">${esc(String(socLim))}%</span><button type="button" class="ctrl-step-btn" data-ctrl-step="#ctrl-soc-limit" data-step="5">+</button></div></div>
+     <input id="ctrl-soc-limit" class="ctrl-range" name="percent" type="range" min="50" max="100" step="1" value="${esc(String(socLim))}" data-ctrl-bind="soc">
+     <div class="ctrl-form-row" style="justify-content:space-between"><div class="ctrl-presets">${[70,80,90,100].map(p=>`<button type="button" class="ctrl-chip ${socLim===p?'is-active':''}" data-ctrl-preset="#ctrl-soc-limit" data-val="${p}">${p}%</button>`).join('')}</div><button type="submit" class="ctrl-btn is-accent" ${busy?'disabled':''}>${ctrlIco('battery')}<span>设置上限</span></button></div>
+    </form>
+    <form class="ctrl-slider-box" data-ctrl-form="set_charging_amps">
+     <div class="ctrl-slider-head"><label for="ctrl-amps">充电电流</label><div class="ctrl-slider-readout"><button type="button" class="ctrl-step-btn" data-ctrl-step="#ctrl-amps" data-step="-1">−</button><span class="ctrl-slider-val" data-ctrl-readout="amps">16 A</span><button type="button" class="ctrl-step-btn" data-ctrl-step="#ctrl-amps" data-step="1">+</button></div></div>
+     <input id="ctrl-amps" class="ctrl-range" name="charging_amps" type="range" min="1" max="48" step="1" value="16" data-ctrl-bind="amps">
+     <div class="ctrl-form-row" style="justify-content:space-between"><div class="ctrl-presets">${[8,16,24,32].map(a=>`<button type="button" class="ctrl-chip ${a===16?'is-active':''}" data-ctrl-preset="#ctrl-amps" data-val="${a}">${a} A</button>`).join('')}</div><button type="submit" class="ctrl-btn is-accent" ${busy?'disabled':''}>${ctrlIco('bolt')}<span>设置电流</span></button></div>
+    </form>
+   </section>
+   <section class="panel ctrl-card">${cardHead('clock','is-chg','预约定时充电','每日循环')}<form class="ctrl-form-stack" data-ctrl-form="sched_charge">
+    <div class="ctrl-form-row"><label class="ctrl-check"><input type="checkbox" name="enable" checked>启用定时充电</label><div class="ctrl-field"><label for="ctrl-sc-time">开始时间</label><input id="ctrl-sc-time" name="time" type="time" value="23:00"></div><button type="submit" class="ctrl-btn is-accent" ${busy?'disabled':''}>${ctrlIco('clock')}<span>应用定时充电</span></button></div>
+   </form></section>
+   <section class="panel ctrl-card">${cardHead('clock','is-chg','预约按时出发','预热与谷电')}<form class="ctrl-form-stack" data-ctrl-form="sched_dep">
+    <div class="ctrl-form-row"><label class="ctrl-check"><input type="checkbox" name="enable" checked>启用按时出发</label><label class="ctrl-check"><input type="checkbox" name="preconditioning" checked>座舱预热</label><label class="ctrl-check"><input type="checkbox" name="off_peak">仅谷电时段</label></div>
+    <div class="ctrl-form-row"><div class="ctrl-field"><label for="ctrl-dep-time">出发时间</label><input id="ctrl-dep-time" name="departure_time" type="time" value="08:00"></div><div class="ctrl-field"><label for="ctrl-peak-end">谷电结束</label><input id="ctrl-peak-end" name="off_peak_end" type="time" value="06:00"></div><button type="submit" class="ctrl-btn is-accent" ${busy?'disabled':''}>${ctrlIco('clock')}<span>应用按时出发</span></button></div>
+   </form></section>
+  </div>`;
+ }else{
+  body=`<div class="ctrl-grid">
+   <section class="panel ctrl-card is-wide">${cardHead('media','is-veh','车机多媒体遥控器','媒体控制')}<div class="ctrl-media-bar">
+    <button type="button" class="ctrl-media-btn" data-ctrl-cmd="media_volume_down" data-ctrl-params="{}" ${busy?'disabled':''}>${ctrlIco('volDown')} 音量 −</button>
+    <button type="button" class="ctrl-media-btn" data-ctrl-cmd="media_prev_track" data-ctrl-params="{}" ${busy?'disabled':''}>${ctrlIco('prev')} 上一曲</button>
+    <button type="button" class="ctrl-media-btn is-play" data-ctrl-cmd="media_toggle_playback" data-ctrl-params="{}" ${busy?'disabled':''}>${ctrlIco('play')} 播放 / 暂停</button>
+    <button type="button" class="ctrl-media-btn" data-ctrl-cmd="media_next_track" data-ctrl-params="{}" ${busy?'disabled':''}>下一曲 ${ctrlIco('next')}</button>
+    <button type="button" class="ctrl-media-btn" data-ctrl-cmd="media_volume_up" data-ctrl-params="{}" ${busy?'disabled':''}>${ctrlIco('volUp')} 音量 +</button>
+   </div></section>
+   <section class="panel ctrl-card">${cardHead('nav','is-veh','发送地址与坐标到导航','车机导航')}<div class="ctrl-form-stack">
+    <form class="ctrl-form-row" data-ctrl-form="share"><div class="ctrl-field"><label for="ctrl-share-addr">目的地名称或地址</label><input id="ctrl-share-addr" name="address" maxlength="200" placeholder="输入地址或地点名称" required></div><button type="submit" class="ctrl-btn is-accent" ${busy?'disabled':''}>${ctrlIco('nav')}<span>发送地址</span></button></form>
+    <form class="ctrl-form-row" data-ctrl-form="navigation_gps_request"><div class="ctrl-field"><label for="ctrl-nav-lat">纬度</label><input id="ctrl-nav-lat" name="lat" type="number" step="0.000001" value="${esc(String(latVal))}"></div><div class="ctrl-field"><label for="ctrl-nav-lon">经度</label><input id="ctrl-nav-lon" name="lon" type="number" step="0.000001" value="${esc(String(lonVal))}"></div><button type="submit" class="ctrl-btn" ${busy?'disabled':''}>${ctrlIco('nav')}<span>发送坐标</span></button></form>
+   </div></section>
+   <section class="panel ctrl-card">${cardHead('download','is-veh','软件更新与车辆名称','OTA 与命名')}<div class="ctrl-form-stack">
+    <form class="ctrl-form-stack" data-ctrl-form="schedule_software_update">
+     <div class="ctrl-form-row"><div class="ctrl-field"><label for="ctrl-ota-sec">延迟安装（秒）</label><input id="ctrl-ota-sec" name="offset_sec" type="number" min="0" max="86400" value="120"></div><button type="submit" class="ctrl-btn is-danger" ${busy?'disabled':''}>${ctrlIco('download')}<span>预约更新</span></button>${cmdBtn('cancel_software_update','取消更新')}</div>
+     <div class="ctrl-presets"><button type="button" class="ctrl-chip" data-ctrl-preset="#ctrl-ota-sec" data-val="0">立即安装 (0s)</button><button type="button" class="ctrl-chip is-active" data-ctrl-preset="#ctrl-ota-sec" data-val="120">2 分钟后</button><button type="button" class="ctrl-chip" data-ctrl-preset="#ctrl-ota-sec" data-val="600">10 分钟后</button></div>
+    </form>
+    <form class="ctrl-form-row" data-ctrl-form="set_vehicle_name"><div class="ctrl-field"><label for="ctrl-car-name">新车辆名称</label><input id="ctrl-car-name" name="vehicle_name" maxlength="40" value="${esc(carTitle(car))}" required></div><button type="submit" class="ctrl-btn is-danger" ${busy?'disabled':''}>${ctrlIco('tag')}<span>保存名称</span></button></form>
+   </div></section>
+  </div>`;
+ }
+
+ const histRows=(d.history||[]).map(r=>`<tr><td>${esc(when(r.created_at,true))}</td><td><div class="ctrl-hist-cmd"><span class="ctrl-hist-ico">${ctrlCmdIco(r.command,r.params||{})}</span><div><strong>${esc(ctrlCmdNames[r.command]||r.command)}</strong><div class="small muted">${esc(r.command)}</div></div></div></td><td><code>${esc(JSON.stringify(r.params||{}))}</code></td><td><span class="ctrl-status-tag ${r.ok?'is-ok':'is-err'}">${ctrlIco(r.ok?'check':'x','is-sm')} ${r.ok?'成功':'失败'} (${esc(String(r.status))})</span></td><td>${esc(r.reason||'—')}</td></tr>`).join('');
+ const sleepBanner=st!=='online'?`<div class="ctrl-sleep-hint"><span class="ctrl-sleep-copy">${ctrlIco('moon','is-sm')} <span>车辆当前处于「${esc(stateNames[st]||st)}」状态 · 发送任意指令将自动唤醒后执行</span></span><button type="button" class="ctrl-btn is-accent" data-ctrl-cmd="wake_up" data-ctrl-params="{}" ${busy?'disabled':''}>${ctrlIco('wake','is-sm')}<span>立即唤醒车辆</span></button></div>`:'';
+ const busyBanner=busy?`<div class="ctrl-busy-banner">${ctrlIco('loader','ctrl-spin')}<span>${busy.waking?'正在自动唤醒车辆并执行':'正在执行'}：${esc(busy.label)}…</span></div>`:'';
+
+ return `<div class="ctrl-shell">
+  <div class="ctrl-hero-grid">
+   ${renderControlCarStage(d,car)}
+   <section class="panel ctrl-quick-deck">
+    <div class="ctrl-banner-top">
+     <div class="ctrl-banner-title"><h2>${esc(carTitle(car))} · 快捷控制台</h2><span class="state-badge ${st==='online'?'':'offline'}">${ctrlIco(st==='online'?'wake':'moon','is-sm')} ${esc(stateNames[st]||st)}</span></div>
+     <div class="ctrl-banner-actions">
+      <button type="button" class="button small-button" data-ctrl-cmd="wake_up" data-ctrl-params="{}" ${busy?'disabled':''}>${ctrlIco('wake','is-sm')} 唤醒车辆</button>
+      <button type="button" class="button small-button" id="ctrl-refresh" ${busy?'disabled':''}>${ctrlIco('refresh','is-sm')} 刷新状态</button>
+      <button type="button" class="button small-button" id="ctrl-lock-now">${ctrlIco('lock','is-sm')} 立即锁定</button>
+     </div>
+    </div>
+    ${busyBanner}
+    ${sleepBanner}
+    <div class="ctrl-tile-grid">
+     <button type="button" class="ctrl-tile ${locked?'is-ok':'is-danger'}" data-ctrl-cmd="${locked?'door_unlock':'door_lock'}" data-ctrl-params="{}" ${locked?'data-ctrl-confirm="确认要远程解锁车门吗？"':''} ${busy?'disabled':''}><div class="ctrl-tile-top"><span class="ctrl-tile-ico">${ctrlIco(locked?'lock':'unlock')}</span><span class="ctrl-tile-state">${locked?'已锁车':'未锁车'}</span></div><strong>${locked?'解锁车门':'锁车门'}</strong><small>一键切换全车门锁</small></button>
+     <button type="button" class="ctrl-tile ${hvacOn?'is-on':''}" data-ctrl-cmd="${hvacOn?'auto_conditioning_stop':'auto_conditioning_start'}" data-ctrl-params="{}" ${busy?'disabled':''}><div class="ctrl-tile-top"><span class="ctrl-tile-ico">${ctrlIco('ac')}</span><span class="ctrl-tile-state">${hvacOn?'运行中':'已关闭'}</span></div><strong>${hvacOn?'关闭空调':'开启空调'}</strong><small>车内 ${fmt(l.inside_temp)}°C · 设定 ${fmt(drvTemp)}°C</small></button>
+     <button type="button" class="ctrl-tile ${sentry?'is-ok':''}" data-ctrl-cmd="set_sentry_mode" data-ctrl-params='${JSON.stringify({on:!sentry})}' ${busy?'disabled':''}><div class="ctrl-tile-top"><span class="ctrl-tile-ico">${ctrlIco('sentry')}</span><span class="ctrl-tile-state">${sentry?'守护中':'未开启'}</span></div><strong>${sentry?'关闭哨兵':'开启哨兵'}</strong><small>驻车环境监控录像</small></button>
+     <button type="button" class="ctrl-tile" data-ctrl-cmd="window_control" data-ctrl-params='{"command":"vent"}' ${busy?'disabled':''}><div class="ctrl-tile-top"><span class="ctrl-tile-ico">${ctrlIco('window')}</span><span class="ctrl-tile-state">快捷</span></div><strong>车窗通风</strong><small>四窗微开透气散热</small></button>
+     <button type="button" class="ctrl-tile ${port?'is-ok':''}" data-ctrl-cmd="${port?'charge_port_door_close':'charge_port_door_open'}" data-ctrl-params="{}" ${busy?'disabled':''}><div class="ctrl-tile-top"><span class="ctrl-tile-ico">${ctrlIco('port')}</span><span class="ctrl-tile-state">${port?'已打开':'已关闭'}</span></div><strong>${port?'关闭充电口':'打开充电口'}</strong><small>电量 ${fmt(l.battery_level,0)}% · 上限 ${fmt(socLim,0)}%</small></button>
+     <button type="button" class="ctrl-tile" data-ctrl-cmd="flash_lights" data-ctrl-params="{}" ${busy?'disabled':''}><div class="ctrl-tile-top"><span class="ctrl-tile-ico">${ctrlIco('light')}</span><span class="ctrl-tile-state">寻车</span></div><strong>闪灯寻车</strong><small>车外灯光闪烁提示</small></button>
+    </div>
+    <div class="ctrl-pills">
+     <span class="ctrl-pill ${d.key_paired?'is-ok':'is-warn'}">${ctrlIco(d.key_paired?'key':'alert','is-sm')} ${d.key_paired?'虚拟钥匙已配对':'虚拟钥匙待配对'}</span>
+     <span class="ctrl-pill ${d.proxy_ok?'is-ok':'is-warn'}">${ctrlIco(d.proxy_ok?'check':'alert','is-sm')} ${d.proxy_ok?'签名网关在线':'签名网关离线'}</span>
+     <span class="ctrl-pill ${d.has_vehicle_cmds?'is-ok':'is-warn'}">${ctrlIco(d.has_vehicle_cmds?'shield':'alert','is-sm')} ${d.has_vehicle_cmds?'控车权限就绪':'缺少控车权限'}</span>
+     <span class="ctrl-pill ${d.has_charging_cmds?'is-ok':'is-warn'}">${ctrlIco(d.has_charging_cmds?'bolt':'alert','is-sm')} ${d.has_charging_cmds?'充电控制权限就绪':'缺少充电控制权限'}</span>
+    </div>
+   </section>
+  </div>
+  ${oauthNeeded?`<section class="panel ctrl-oauth-card"><div class="ctrl-oauth-copy"><strong>当前官方令牌尚无控车权限（需要补充授权一次）</strong><p>您当前授权仅含只读数据权限，请先点击「前往 Tesla 授权控车」在官网确认授权，再回到此处点「我已授权，同步令牌」。</p></div><div class="ctrl-oauth-actions"><button type="button" class="button primary" id="ctrl-oauth-start">前往 Tesla 授权控车</button><button type="button" class="button small-button" id="ctrl-oauth-exchange" ${state.controlOAuthState?'':'hidden'}>我已授权，同步令牌</button></div></section>`:''}
+  ${last?`<div class="ctrl-result ${last.ok?'is-ok':'is-err'}"><span class="ctrl-result-main">${ctrlIco(last.ok?'check':'x')} ${ctrlCmdIco(last.command)} <strong>${esc(ctrlCmdNames[last.command]||last.command)}</strong> · ${last.ok?'执行成功':'执行未成功'}（${esc(String(last.status))}${last.autoWoke?' · 已自动唤醒':''}${last.reason?' · '+esc(last.reason):''}）</span><small>${esc(last.at)}</small></div>`:''}
+  <div class="ctrl-tabs" role="tablist">${tabsHtml}</div>
+  ${body}
+  <section class="panel ctrl-history"><div class="panel-head"><div class="ctrl-card-title"><span class="ctrl-card-badge">${ctrlIco('clock')}</span><div><h3>指令审计日志</h3><p>保留最近 20 条远程控制记录</p></div></div></div><div class="table-wrap"><table><thead><tr><th>时间</th><th>指令</th><th>参数</th><th>结果</th><th>回执说明</th></tr></thead><tbody>${histRows||'<tr><td colspan="5" class="muted">暂无控制指令记录</td></tr>'}</tbody></table></div></section>
+ </div>`;
+}
+async function loadControlView(epoch,quiet=false){
+ $('#refresh-button').disabled=true;$('#refresh-status').textContent='正在检查控制权限…';
+ if(!quiet)$('#view').innerHTML='<div class="loading-panel"><div class="loading-dot"></div>正在读取控制中心…</div>';
+ try{
+  const data=await api('/api/control/status?'+new URLSearchParams({car:String(state.car)}));
+  if(epoch!==state.epoch)return;
+  state.controlData=data;state.controlUnlocked=!!data.unlocked;
+  $('#view').innerHTML=renderControlView();
+  notify('');$('#refresh-status').textContent='检查于 '+when(new Date());
+ }catch(e){if(epoch===state.epoch){notify(e.message,true);$('#refresh-status').textContent='更新失败';}}
+ finally{if(epoch===state.epoch)$('#refresh-button').disabled=false;}
+}
+function confirmControlAction(message){
+ const dlg=$('#detail-dialog'),eb=$('#detail-eyebrow'),ttl=$('#detail-title'),body=$('#detail-body');
+ if(!dlg)return Promise.resolve(window.confirm(message));
+ return new Promise(resolve=>{
+  eb.textContent='VEHICLE CONTROL CONFIRMATION';ttl.textContent='确认发送车辆控制指令';
+  body.innerHTML=`<div class="ctrl-confirm-box"><p>${esc(message)}</p><div class="ctrl-confirm-actions"><button type="button" class="button small-button" id="ctrl-cfm-no">取消</button><button type="button" class="button primary" id="ctrl-cfm-yes">确认执行</button></div></div>`;
+  const done=ans=>{cleanup();dlg.close();resolve(ans);};
+  const onYes=()=>done(true),onNo=()=>done(false),onClose=()=>{cleanup();resolve(false);};
+  function cleanup(){body.querySelector('#ctrl-cfm-yes')?.removeEventListener('click',onYes);body.querySelector('#ctrl-cfm-no')?.removeEventListener('click',onNo);dlg.removeEventListener('close',onClose);}
+  body.querySelector('#ctrl-cfm-yes').addEventListener('click',onYes);
+  body.querySelector('#ctrl-cfm-no').addEventListener('click',onNo);
+  dlg.addEventListener('close',onClose);
+  dlg.showModal();
+ });
+}
+async function sendVehicleControl(command,params={},confirmText=''){
+ if(confirmText){
+  const ok=await confirmControlAction(confirmText);
+  if(!ok)return;
+ }
+ const st=state.controlData?.state?.state||'unknown';
+ state.controlBusy={command,label:ctrlCmdNames[command]||command,waking:st!=='online'&&command!=='wake_up'};
+ if(state.view==='control'&&state.controlUnlocked)$('#view').innerHTML=renderControlView();
+ try{
+  const data=await api('/api/control/command',{method:'POST',body:JSON.stringify({car:state.car,command,params})});
+  state.controlLastResult={command,ok:!!data.ok,status:data.status||200,autoWoke:!!data.auto_woke,reason:data.reason||data.message||'',at:when(new Date(),true)};
+  toast((ctrlCmdNames[command]||command)+(data.ok?(data.auto_woke?' 已自动唤醒并执行':' 已执行'):' 失败：'+(data.reason||data.message||'')));
+ }catch(e){
+  if(String(e.message||'').includes('控制密码')){state.controlUnlocked=false;state.controlData={unlocked:false};}
+  state.controlLastResult={command,ok:false,status:0,reason:e.message||'',at:when(new Date(),true)};
+  toast(e.message||'控制指令发送失败');
+ }finally{
+  state.controlBusy=null;
+ }
+ if(state.view==='control'){
+  if(state.controlUnlocked)await loadControlView(state.epoch,true);
+  else $('#view').innerHTML=renderControlView();
+ }
+}
+const autoExamples=[
+ '工作日时，如果汽车停在恒大御景居，并且外面气温很低，则早上7点45开启空调加热到21摄氏度',
+ '每天晚上22点后如果停在家且电量低于50%，开始充电并设置上限80%',
+ '如果车内温度高于38度且驻车中，则自动车窗通风',
+ '停在外面且未锁车时，自动锁车门并开启哨兵模式'
+];
+const autoActionCatalog=[
+ ['auto_conditioning_start','开启空调',{}],
+ ['auto_conditioning_stop','关闭空调',{}],
+ ['set_temps','设置空调温度',{driver_temp:21,passenger_temp:21}],
+ ['set_preconditioning_max','最大除霜预热',{on:true,manual_override:true}],
+ ['remote_seat_heater_request','主驾座椅加热',{heater:0,level:3}],
+ ['remote_steering_wheel_heater_request','方向盘加热开关',{on:true}],
+ ['door_lock','锁车门',{}],
+ ['door_unlock','解锁车门',{}],
+ ['window_control','控制车窗',{command:'vent'}],
+ ['set_sentry_mode','哨兵模式',{on:true}],
+ ['charge_start','开始充电',{}],
+ ['charge_stop','停止充电',{}],
+ ['set_charge_limit','设置充电上限',{percent:80}],
+ ['set_charging_amps','设置充电电流',{charging_amps:16}],
+ ['flash_lights','闪灯寻车',{}],
+ ['wake_up','唤醒车辆',{}]
+];
+function defaultAutoDraft(){
+ return {
+  name:'新建自动化规则',description:'',ai_summary:'手动设计的新规则，请填写条件与动作后复核启用。',
+  ai_notes:'',safety_level:'medium',cooldown_min:120,wake_if_asleep:true,
+  schedule:{days:[1,2,3,4,5],start_time:'07:45',end_time:'07:55'},
+  conditions:[{type:'parked_state',value:'parked'}],
+  actions:[{command:'auto_conditioning_start',params:{}}]
+ };
+}
+function ensureControlUnlockModal(){
+ const dlg=$('#detail-dialog'),eb=$('#detail-eyebrow'),ttl=$('#detail-title'),body=$('#detail-body');
+ if(!dlg)return Promise.resolve(false);
+ return new Promise(resolve=>{
+  eb.textContent='CONTROL AUTHORIZATION';ttl.textContent='启用或执行规则需验证控制密码';
+  body.innerHTML=`<form id="auto-unlock-modal-form" class="ctrl-confirm-box"><p>为防止误触发实车操作，激活或运行自动化规则前请输入控制密码解锁。</p><input id="auto-unlock-pwd" type="password" inputmode="numeric" autocomplete="off" placeholder="请输入控制密码" style="width:100%;padding:11px 13px;border-radius:10px;border:1px solid #353b47;background:#0e1116;color:#f8fafc;font-size:15px" required><p id="auto-unlock-err" class="error-text" role="alert"></p><div class="ctrl-confirm-actions"><button type="button" class="button small-button" id="auto-unlock-cancel">取消</button><button type="submit" class="button primary" id="auto-unlock-submit">验证并继续</button></div></form>`;
+  const done=ans=>{cleanup();dlg.close();resolve(ans);};
+  const onCancel=()=>done(false),onClose=()=>{cleanup();resolve(false);};
+  const onSubmit=async e=>{
+   e.preventDefault();
+   const err=body.querySelector('#auto-unlock-err'),btn=body.querySelector('#auto-unlock-submit'),pwd=body.querySelector('#auto-unlock-pwd')?.value||'';
+   if(err)err.textContent='';if(btn)btn.disabled=true;
+   try{
+    await api('/api/control/unlock',{method:'POST',body:JSON.stringify({password:pwd})});
+    state.controlUnlocked=true;
+    if(state.autoData){state.autoData.unlocked=true;state.autoData.control_unlocked=true;}
+    done(true);
+   }catch(ex){
+    if(err)err.textContent=ex.message||'控制密码不正确';
+   }finally{if(btn)btn.disabled=false;}
+  };
+  function cleanup(){
+   body.querySelector('#auto-unlock-cancel')?.removeEventListener('click',onCancel);
+   body.querySelector('#auto-unlock-modal-form')?.removeEventListener('submit',onSubmit);
+   dlg.removeEventListener('close',onClose);
+  }
+  body.querySelector('#auto-unlock-cancel').addEventListener('click',onCancel);
+  body.querySelector('#auto-unlock-modal-form').addEventListener('submit',onSubmit);
+  dlg.addEventListener('close',onClose);
+  dlg.showModal();
+ });
+}
+function autoCondLabel(c){
+ const t=c.type;
+ if(t==='parked_state')return {parked:'驻车中',driving:'行驶中',charging:'充电中',unplugged:'未插枪',any:'任意状态'}[c.value]||c.value;
+ if(t==='location_name')return `位于 ${c.name||'指定点'} (${c.radius_m||250}m)`;
+ if(t==='outside_temp')return `车外 ${c.op} ${c.value}°C`;
+ if(t==='inside_temp')return `车内 ${c.op} ${c.value}°C`;
+ if(t==='battery_level')return `电量 ${c.op} ${c.value}%`;
+ if(t==='sentry_mode')return c.value==='on'?'哨兵已开':'哨兵关闭';
+ if(t==='locked')return c.value==='locked'?'已锁车':'未锁车';
+ return t;
+}
+function autoActSummary(a){
+ const n=ctrlCmdNames[a.command]||a.command,p=a.params||{};
+ if(a.command==='set_temps')return `${n} ${p.driver_temp??21}°C`;
+ if(a.command==='set_charge_limit')return `${n} ${p.percent??80}%`;
+ if(a.command==='set_charging_amps')return `${n} ${p.charging_amps??16}A`;
+ if(a.command==='window_control')return p.command==='close'?'一键关窗':'车窗通风';
+ if(a.command==='set_sentry_mode')return p.on?'开启哨兵':'关闭哨兵';
+ return n;
+}
+function renderAutomationStudio(){
+ const r=state.autoDraft;
+ if(!r)return '';
+ const days=r.schedule?.days||[1,2,3,4,5,6,7];
+ const wLabels=[[1,'一'],[2,'二'],[3,'三'],[4,'四'],[5,'五'],[6,'六'],[7,'日']];
+ const condsHtml=(r.conditions||[]).map((c,i)=>{
+  let fields='';
+  if(c.type==='parked_state'){
+   fields=`<div class="ctrl-field"><label>车辆状态</label><select data-auto-cond="${i}" data-field="value"><option value="parked" ${c.value==='parked'?'selected':''}>驻车停放中</option><option value="charging" ${c.value==='charging'?'selected':''}>正在充电</option><option value="unplugged" ${c.value==='unplugged'?'selected':''}>未插充电枪</option><option value="driving" ${c.value==='driving'?'selected':''}>行驶中</option><option value="any" ${c.value==='any'?'selected':''}>任意状态</option></select></div>`;
+  }else if(c.type==='location_name'){
+   const hasCoords=c.lat!=null&&c.lon!=null;
+   fields=`<div class="ctrl-form-row"><div class="ctrl-field"><label>地点名称</label><input type="text" value="${esc(c.name||'')}" data-auto-cond="${i}" data-field="name" placeholder="例如：恒大御景居"></div><div class="ctrl-field" style="max-width:95px"><label>半径（米）</label><input type="number" min="50" max="5000" value="${esc(String(c.radius_m||250))}" data-auto-cond="${i}" data-field="radius_m"></div></div>
+    <div class="ctrl-form-row"><button type="button" class="ctrl-chip" data-auto-resolve="${i}">检索高德坐标</button><button type="button" class="ctrl-chip" data-auto-usecar="${i}">用当前车位置</button><span class="auto-coord-badge ${hasCoords?'':'is-miss'}">${hasCoords?`已定位 ${Number(c.lat).toFixed(4)}, ${Number(c.lon).toFixed(4)}`:'尚未解析坐标，请点检索或用当前位置'}</span></div>
+    ${c.formatted_address?`<small class="muted">${esc(c.formatted_address)}</small>`:''}`;
+  }else if(['outside_temp','inside_temp','battery_level'].includes(c.type)){
+   const unit=c.type==='battery_level'?'%':'°C';
+   fields=`<div class="ctrl-form-row"><div class="ctrl-field" style="max-width:110px"><label>比较方式</label><select data-auto-cond="${i}" data-field="op"><option value="<=" ${c.op==='<='?'selected':''}>小于等于 ≤</option><option value="<" ${c.op==='<'?'selected':''}>小于 &lt;</option><option value=">=" ${c.op==='>='?'selected':''}>大于等于 ≥</option><option value=">" ${c.op==='>'?'selected':''}>大于 &gt;</option></select></div><div class="ctrl-field"><label>阈值（${unit}）</label><input type="number" step="${c.type==='battery_level'?'1':'0.5'}" value="${esc(String(c.value??10))}" data-auto-cond="${i}" data-field="value"></div></div>`;
+  }else if(c.type==='locked'){
+   fields=`<div class="ctrl-field"><label>车门锁状态</label><select data-auto-cond="${i}" data-field="value"><option value="locked" ${c.value==='locked'?'selected':''}>已锁车</option><option value="unlocked" ${c.value==='unlocked'?'selected':''}>未锁车</option></select></div>`;
+  }else if(c.type==='sentry_mode'){
+   fields=`<div class="ctrl-field"><label>哨兵状态</label><select data-auto-cond="${i}" data-field="value"><option value="on" ${c.value==='on'?'selected':''}>哨兵已开启</option><option value="off" ${c.value==='off'?'selected':''}>哨兵关闭</option></select></div>`;
+  }
+  const cTitle={parked_state:'车辆停行状态',location_name:'地理位置围栏',outside_temp:'车外气温',inside_temp:'车内温度',battery_level:'电池电量',locked:'车门锁状态',sentry_mode:'哨兵状态'}[c.type]||c.type;
+  return `<div class="auto-block"><div class="auto-block-head"><span>${esc(cTitle)}</span><button type="button" class="auto-del-btn" data-auto-del-cond="${i}" title="移除条件">×</button></div>${fields}</div>`;
+ }).join('');
+
+ const actsHtml=(r.actions||[]).map((a,i)=>{
+  const opts=autoActionCatalog.map(([cmd,lb])=>`<option value="${cmd}" ${a.command===cmd?'selected':''}>${esc(lb)}</option>`).join('');
+  let pHtml='';
+  if(a.command==='set_temps'){
+   pHtml=`<div class="ctrl-form-row"><div class="ctrl-field"><label>主驾温度（°C）</label><input type="number" min="15" max="28" step="0.5" value="${esc(String(a.params?.driver_temp??21))}" data-auto-act="${i}" data-pfield="driver_temp"></div><div class="ctrl-field"><label>副驾温度（°C）</label><input type="number" min="15" max="28" step="0.5" value="${esc(String(a.params?.passenger_temp??21))}" data-auto-act="${i}" data-pfield="passenger_temp"></div></div>`;
+  }else if(a.command==='set_charge_limit'){
+   pHtml=`<div class="ctrl-field"><label>充电上限（%）</label><input type="number" min="50" max="100" value="${esc(String(a.params?.percent??80))}" data-auto-act="${i}" data-pfield="percent"></div>`;
+  }else if(a.command==='set_charging_amps'){
+   pHtml=`<div class="ctrl-field"><label>电流（安培）</label><input type="number" min="1" max="48" value="${esc(String(a.params?.charging_amps??16))}" data-auto-act="${i}" data-pfield="charging_amps"></div>`;
+  }else if(a.command==='window_control'){
+   pHtml=`<div class="ctrl-field"><label>车窗动作</label><select data-auto-act="${i}" data-pfield="command"><option value="vent" ${a.params?.command==='vent'?'selected':''}>通风开缝</option><option value="close" ${a.params?.command==='close'?'selected':''}>全部关闭</option></select></div>`;
+  }else if(a.command==='set_sentry_mode'){
+   pHtml=`<div class="ctrl-field"><label>哨兵开关</label><select data-auto-act="${i}" data-pfield="on"><option value="true" ${a.params?.on!==false?'selected':''}>开启哨兵</option><option value="false" ${a.params?.on===false?'selected':''}>关闭哨兵</option></select></div>`;
+  }else if(a.command==='remote_seat_heater_request'){
+   pHtml=`<div class="ctrl-form-row"><div class="ctrl-field"><label>座位</label><select data-auto-act="${i}" data-pfield="heater"><option value="0" ${(a.params?.heater??0)===0?'selected':''}>主驾</option><option value="1" ${a.params?.heater===1?'selected':''}>副驾</option></select></div><div class="ctrl-field"><label>挡位</label><select data-auto-act="${i}" data-pfield="level"><option value="1" ${a.params?.level===1?'selected':''}>一档</option><option value="2" ${a.params?.level===2?'selected':''}>二档</option><option value="3" ${(a.params?.level??3)===3?'selected':''}>三档</option></select></div></div>`;
+  }
+  return `<div class="auto-block"><div class="auto-block-head"><span>步骤 ${i+1}</span><button type="button" class="auto-del-btn" data-auto-del-act="${i}" title="移除动作">×</button></div><div class="ctrl-field"><select data-auto-act="${i}" data-field="command">${opts}</select></div>${pHtml}</div>`;
+ }).join('');
+
+ const dry=state.autoDryRun;
+ const dryHtml=dry?`<div class="auto-dryrun"><div class="auto-block-head"><span>试运行模拟结果（对照当前实车状态，未发送控车指令）</span><span class="auto-status-tag ${dry.matched?'is-active':'is-paused'}">${dry.matched?'全部条件满足（将触发）':'暂不满足触发条件'}</span></div><div class="auto-dryrun-list">${(dry.checks||[]).map(ch=>`<span class="auto-check-pill ${ch.passed?'is-pass':'is-fail'}">${ch.passed?'✓':'✗'} ${esc(ch.label)} · 当前 ${esc(ch.actual)} / 目标 ${esc(ch.expected)}</span>`).join('')}</div></div>`:'';
+
+ return `<section class="panel auto-studio" id="auto-studio">
+  <div class="auto-studio-head">
+   <div class="auto-studio-title">
+    <span class="auto-status-tag is-draft_review">${state.autoDraftId?'人工复核与编辑':'AI 草案 · 待人工复核'}</span>
+    <input type="text" id="auto-rule-name" value="${esc(r.name||'')}" maxlength="80" placeholder="规则名称">
+   </div>
+   ${state.autoModel?`<span class="ctrl-pill">设计来源 · ${esc(state.autoModel)}</span>`:''}
+  </div>
+  ${(r.ai_summary||r.ai_notes)?`<div class="auto-ai-note">${r.ai_summary?`<strong>流程解读：${esc(r.ai_summary)}</strong>`:''}${r.ai_notes?`<span>复核提醒：${esc(r.ai_notes)}</span>`:''}</div>`:''}
+  <div class="auto-flow">
+   <div class="auto-node is-when">
+    <span class="auto-node-tag">1. 何时触发 · WHEN</span>
+    <div class="ctrl-field"><label>生效星期（点击切换）</label><div class="auto-days">${wLabels.map(([n,lb])=>`<button type="button" class="auto-day ${days.includes(n)?'active':''}" data-auto-day="${n}">${lb}</button>`).join('')}</div></div>
+    <div class="ctrl-presets"><button type="button" class="ctrl-chip" data-auto-daypreset="work">工作日</button><button type="button" class="ctrl-chip" data-auto-daypreset="weekend">周末</button><button type="button" class="ctrl-chip" data-auto-daypreset="all">每天</button></div>
+    <div class="ctrl-form-row"><div class="ctrl-field"><label>开始时间</label><input type="time" id="auto-start-time" value="${esc(r.schedule?.start_time||'00:00')}"></div><div class="ctrl-field"><label>结束时间</label><input type="time" id="auto-end-time" value="${esc(r.schedule?.end_time||'23:59')}"></div></div>
+    <div class="ctrl-form-row"><div class="ctrl-field"><label>冷却防抖（分钟）</label><input type="number" id="auto-cooldown" min="1" max="1440" value="${esc(String(r.cooldown_min||120))}"></div><label class="ctrl-check"><input type="checkbox" id="auto-wake" ${r.wake_if_asleep!==false?'checked':''}>休眠时先唤醒</label></div>
+   </div>
+   <div class="auto-node is-if">
+    <span class="auto-node-tag">2. 满足条件 · IF</span>
+    ${condsHtml||'<p class="small muted">暂无条件，请从下方添加</p>'}
+    <div class="ctrl-presets"><button type="button" class="ctrl-chip" data-auto-addcond="location_name">+ 地点</button><button type="button" class="ctrl-chip" data-auto-addcond="outside_temp">+ 车外温</button><button type="button" class="ctrl-chip" data-auto-addcond="inside_temp">+ 车内温</button><button type="button" class="ctrl-chip" data-auto-addcond="battery_level">+ 电量</button><button type="button" class="ctrl-chip" data-auto-addcond="parked_state">+ 停行状态</button><button type="button" class="ctrl-chip" data-auto-addcond="locked">+ 锁车状态</button></div>
+   </div>
+   <div class="auto-node is-then">
+    <span class="auto-node-tag">3. 执行动作 · THEN</span>
+    ${actsHtml}
+    <div class="ctrl-presets"><button type="button" class="ctrl-chip" id="auto-add-action">+ 添加执行动作</button></div>
+   </div>
+  </div>
+  ${dryHtml}
+  <div class="auto-review-bar">
+   <div class="ctrl-banner-actions">
+    <button type="button" class="button small-button" id="auto-dryrun-btn">试运行模拟</button>
+    <button type="button" class="button small-button" id="auto-save-draft">保存为待复核草稿</button>
+    <button type="button" class="button small-button" id="auto-cancel-draft">取消编辑</button>
+   </div>
+   <button type="button" class="button primary" id="auto-approve-btn">人工复核通过并启用</button>
+  </div>
+ </section>`;
+}
+function renderAutomationView(){
+ const d=state.autoData;
+ if(!d||!d.unlocked)return renderControlLocked('自动化控制中心已锁定','自动化规则可直接触发控车指令，进入、设计或管理自动化规则前请先验证控制密码。','验证并进入自动化中心','automation');
+ const snap=d.snapshot||{},ntfy=d.ntfy||{ntfy_enabled:true,ntfy_url:'http://64.204.27.192/locrianfifth'};
+ const statusText={active:'运行中',draft_review:'待人工复核',paused:'已暂停'};
+ const rulesHtml=(d.rules||[]).map(row=>{
+  const r=row.rule_json||{},sc=r.schedule||{};
+  const condPills=(r.conditions||[]).map(c=>`<span class="ctrl-pill">${esc(autoCondLabel(c))}</span>`).join('');
+  const actPills=(r.actions||[]).map(a=>`<span class="ctrl-pill is-ok">${esc(autoActSummary(a))}</span>`).join('');
+  const wdMap={1:'一',2:'二',3:'三',4:'四',5:'五',6:'六',7:'日'};
+  const dTxt=(sc.days||[]).length===7?'每天':((sc.days||[]).join(',')==='1,2,3,4,5'?'工作日':`周${(sc.days||[]).map(x=>wdMap[x]||x).join('·')}`);
+  return `<article class="panel auto-rule-card">
+   <div class="auto-rule-top">
+    <div class="ctrl-banner-title"><strong>${esc(row.name)}</strong><span class="auto-status-tag is-${esc(row.status)}">${esc(statusText[row.status]||row.status)}</span></div>
+    <div class="auto-rule-actions">
+     <button type="button" class="button small-button" data-auto-edit="${row.id}">复核编辑</button>
+     <button type="button" class="button small-button" data-auto-test="${row.id}">试运行</button>
+     ${row.status==='active'?`<button type="button" class="button small-button" data-auto-toggle="${row.id}" data-target="paused">暂停</button>`:`<button type="button" class="button small-button" data-auto-toggle="${row.id}" data-target="active">复核启用</button>`}
+     <button type="button" class="button small-button" data-auto-runnow="${row.id}">立即执行</button>
+     <button type="button" class="button small-button" data-auto-del="${row.id}">删除</button>
+    </div>
+   </div>
+   <div class="ctrl-pills"><span class="ctrl-pill">${esc(dTxt)} ${esc(sc.start_time||'00:00')}-${esc(sc.end_time||'23:59')}</span>${condPills}${actPills}</div>
+   <div class="auto-rule-meta"><span>已触发 ${fmt(row.trigger_count||0,0)} 次</span><span>冷却 ${fmt(r.cooldown_min||60,0)} 分钟</span><span>${row.last_triggered_at?'上次触发 '+esc(when(row.last_triggered_at,true)):'尚未触发过'}</span></div>
+  </article>`;
+ }).join('');
+
+ const runsHtml=(d.runs||[]).map(run=>`<tr><td>${esc(when(run.created_at,true))}</td><td><strong>${esc(run.rule_name||('规则 #'+run.rule_id))}</strong></td><td>${esc({scheduler:'定时调度',manual:'手动触发',dry_run:'试运行'}[run.trigger_source]||run.trigger_source)}</td><td><span class="table-tag ${run.ok?'':'gray'}">${run.matched?(run.ok?'已执行成功':'执行异常'):'条件未满足'}</span></td><td><code>${esc((run.actions||[]).map(a=>`${a.command}:${a.ok?'ok':(a.reason||a.status)}`).join(', ')||'—')}</code></td></tr>`).join('');
+
+ return `<div class="auto-shell">
+  <section class="panel auto-composer">
+   <div class="auto-comp-head">
+    <div><h2>一句话让 AI 设计自动化流程</h2><p>输入触发时间、地点、气温或电量要求，AI 会自动生成可视化条件与动作，人工复核后再开启。</p></div>
+    <div class="ctrl-pills">
+     <span class="ctrl-pill">状态 ${esc(stateNames[snap.online_state]||snap.online_state||'未知')}</span>
+     <span class="ctrl-pill">车外 ${fmt(snap.outside_temp)}°C</span>
+     <span class="ctrl-pill">车内 ${fmt(snap.inside_temp)}°C</span>
+     <span class="ctrl-pill">电量 ${fmt(snap.battery_level,0)}%</span>
+     <button type="button" class="button small-button" id="auto-lock-now">立即锁定</button>
+    </div>
+   </div>
+   <div class="auto-prompt-row">
+    <textarea id="auto-prompt-input" placeholder="例如：工作日时，如果汽车停在恒大御景居，并且外面气温很低，则早上7点45开启空调加热到21摄氏度">${esc(state.autoPrompt||'')}</textarea>
+    <div class="auto-prompt-btns">
+     <button type="button" class="button primary" id="auto-ai-design" ${state.autoDesigning?'disabled':''}>${state.autoDesigning?'AI 正在设计…':'✦ AI 设计流程'}</button>
+     <button type="button" class="button small-button" id="auto-new-blank">+ 空白可视化规则</button>
+    </div>
+   </div>
+   <div class="auto-examples">${autoExamples.map((ex,idx)=>`<button type="button" class="auto-ex-btn" data-auto-example="${idx}">${esc(ex)}</button>`).join('')}</div>
+  </section>
+  ${renderAutomationStudio()}
+  <section class="panel auto-notify-card">
+   <div class="auto-comp-head">
+    <div><h3>${ctrlIco('speaker','is-sm')} 自动化事件推送（ntfy）</h3><p>自动化规则一旦触发执行或执行失败，立即推送通知到指定 ntfy 订阅主题。</p></div>
+    <span class="ctrl-card-status ${ntfy.ntfy_enabled?'is-ok':''}">${ctrlIco(ntfy.ntfy_enabled?'check':'x','is-sm')} ${ntfy.ntfy_enabled?'推送已开启':'推送已关闭'}</span>
+   </div>
+   <div class="auto-notify-row">
+    <label class="ctrl-check"><input type="checkbox" id="auto-ntfy-enabled" ${ntfy.ntfy_enabled?'checked':''}>启用触发与失败通知</label>
+    <div class="ctrl-field auto-notify-field"><label for="auto-ntfy-url">ntfy 订阅主题地址</label><input id="auto-ntfy-url" type="text" value="${esc(ntfy.ntfy_url||'http://64.204.27.192/locrianfifth')}" placeholder="http://64.204.27.192/locrianfifth"></div>
+    <button type="button" class="button small-button" id="auto-ntfy-save">${ctrlIco('check','is-sm')} 保存配置</button>
+    <button type="button" class="button primary small-button" id="auto-ntfy-test" ${state.autoNtfyTesting?'disabled':''}>${ctrlIco(state.autoNtfyTesting?'loader':'nav','is-sm'+(state.autoNtfyTesting?' ctrl-spin':''))} ${state.autoNtfyTesting?'发送中…':'测试推送'}</button>
+   </div>
+   ${state.autoNtfyResult?`<div class="ctrl-result ${state.autoNtfyResult.ok?'is-ok':'is-err'}"><span class="ctrl-result-main">${ctrlIco(state.autoNtfyResult.ok?'check':'x','is-sm')} ${esc(state.autoNtfyResult.message)} · <code>${esc(state.autoNtfyResult.url||'')}</code></span><small>${esc(state.autoNtfyResult.at||'')}</small></div>`:''}
+  </section>
+  <section class="auto-rules-list">${rulesHtml||'<div class="panel ctrl-card"><h3>尚无自动化规则</h3><p class="ctrl-card-desc">在上方输入需求并让 AI 设计第一条自动化工作流，或点击示例快速体验。</p></div>'}</section>
+  <section class="panel ctrl-history"><div class="panel-head"><div><h3>自动化执行与试运行日志</h3><p>保留最近 30 条评估、试运行与实车动作记录</p></div></div><div class="table-wrap"><table><thead><tr><th>时间</th><th>规则</th><th>来源</th><th>结论</th><th>动作明细</th></tr></thead><tbody>${runsHtml||'<tr><td colspan="5" class="muted">暂无执行日志</td></tr>'}</tbody></table></div></section>
+ </div>`;
+}
+async function loadAutomationView(epoch,quiet=false){
+ $('#refresh-button').disabled=true;$('#refresh-status').textContent='正在读取自动化规则…';
+ if(!quiet&&!state.autoData)$('#view').innerHTML='<div class="loading-panel"><div class="loading-dot"></div>正在加载自动化中心…</div>';
+ try{
+  const data=await api('/api/automation/list?'+new URLSearchParams({car:String(state.car)}));
+  if(epoch!==state.epoch)return;
+  state.autoData=data;state.controlUnlocked=!!data.unlocked;
+  $('#view').innerHTML=renderAutomationView();
+  notify('');$('#refresh-status').textContent='检查于 '+when(new Date());
+ }catch(e){if(epoch===state.epoch){notify(e.message,true);$('#refresh-status').textContent='更新失败';}}
+ finally{if(epoch===state.epoch)$('#refresh-button').disabled=false;}
+}
+function handleAutoError(err){
+ if(String(err?.message||'').includes('控制密码')){
+  state.controlUnlocked=false;state.autoData={unlocked:false};
+  if(state.view==='automation')$('#view').innerHTML=renderAutomationView();
+ }
+ toast(err?.message||'操作失败');
+}
+async function saveOrApproveAutomation(targetStatus){
+ if(!state.autoDraft)return;
+ if(targetStatus==='active'&&!state.autoData?.unlocked){
+  const ok=await ensureControlUnlockModal();
+  if(!ok)return;
+ }
+ try{
+  const res=await api('/api/automation/save',{method:'POST',body:JSON.stringify({
+   car:state.car,id:state.autoDraftId,prompt:state.autoPrompt,designer:state.autoDesigner||'manual',status:targetStatus,rule:state.autoDraft
+  })});
+  toast(targetStatus==='active'?'复核通过，自动化规则已启用':'已暂存为待人工复核草稿');
+  state.autoDraft=null;state.autoDraftId=null;state.autoDryRun=null;
+  await loadAutomationView(state.epoch,true);
+ }catch(e){handleAutoError(e);}
 }
 async function loadAssistantView(epoch,quiet=false){
  $('#refresh-button').disabled=true;$('#refresh-status').textContent='正在读取 AI 助手…';
@@ -1437,14 +2707,14 @@ async function loadAssistantView(epoch,quiet=false){
    if($('#ai-quota-slot'))$('#ai-quota-slot').innerHTML=quotaBanner(q);
    if($('#ai-summaries-slot'))$('#ai-summaries-slot').innerHTML=`${renderAiCard('state_summary','当前车辆状态总结与建议',ov.state_summary,q)}${renderAiCard('weekly_digest','本周驾驶与能耗简报',ov.weekly_digest,q)}${renderAiCard('history_summary','车辆历史情况总结与建议',ov.history_summary,q)}${renderAiCard('charging_summary','充电记录历史与养护建议',ov.charging_summary,q)}`;
    if($('#ai-drives-slot'))$('#ai-drives-slot').innerHTML=driveCards||'<p class="small muted">暂无行程分析，稍后将自动生成。</p>';
-   if($('#chat-messages')&&document.activeElement?.id!=='chat-input')$('#chat-messages').innerHTML=renderChatMessages(chat.messages);
+   if($('#chat-messages')&&!$('#chat-send')?.disabled&&document.activeElement?.id!=='chat-input')$('#chat-messages').innerHTML=renderChatMessages(chat.messages);
   }else{
-   $('#view').innerHTML=`<div id="assistant-shell" class="assistant-shell">
+   $('#view').innerHTML=renderSubTabs('assistant')+`<div id="assistant-shell" class="assistant-shell">
     <section class="panel ai-status-bar"><div><span class="eyebrow">OPENROUTER · ${esc(ov.model||'openrouter/free')}</span><h2>AI 车务助手与自动总结</h2><p id="ai-quota-pill" class="small muted">${esc(quotaMeta(q)||'正在使用免费模型路由')}</p></div><div class="ai-card-actions"><button type="button" class="button small-button" id="ai-refresh-all">刷新全部分析</button></div></section>
     <div id="ai-quota-slot">${quotaBanner(q)}</div>
     <section class="panel chat-shell"><div class="panel-head"><div><h2>AI 对话问答</h2><p>实时读取车辆位置、电量、行程、充电、告警与历史记录</p></div><button type="button" class="button small-button" id="chat-clear">清空对话</button></div>
      <div class="chat-messages" id="chat-messages">${renderChatMessages(chat.messages)}</div>
-     <div class="chat-chips">${['分析当前车辆状态并给建议','生成本周驾驶与能耗简报','总结全部历史用车情况','分析最近一次行程表现','给我充电与电池养护建议','解读最近的车辆告警消息'].map(p=>`<button type="button" class="chat-chip" data-chat-prompt="${esc(p)}">${esc(p)}</button>`).join('')}</div>
+     <div class="chat-chips">${Journal.prompts.map(p=>`<button type="button" class="chat-chip" data-chat-prompt="${esc(p)}">${esc(p)}</button>`).join('')}</div>
      <form class="chat-form" id="chat-form"><textarea id="chat-input" rows="2" placeholder="输入想了解的问题，例如：最近这次行程能耗和车速怎么样？"></textarea><button type="submit" class="button primary" id="chat-send">发送</button></form>
     </section>
     <div id="ai-summaries-slot" class="ai-summary-stack">${renderAiCard('state_summary','当前车辆状态总结与建议',ov.state_summary,q)}${renderAiCard('weekly_digest','本周驾驶与能耗简报',ov.weekly_digest,q)}${renderAiCard('history_summary','车辆历史情况总结与建议',ov.history_summary,q)}${renderAiCard('charging_summary','充电记录历史与养护建议',ov.charging_summary,q)}</div>
@@ -1458,7 +2728,7 @@ async function loadAssistantView(epoch,quiet=false){
 }
 async function sendChat(text){
  const input=$('#chat-input'),btn=$('#chat-send'),box=$('#chat-messages');
- text=(text||'').trim();if(!text||!btn)return;
+ text=(text||'').trim();if(!text||!btn||btn.disabled)return;
  btn.disabled=true;if(input)input.disabled=true;
  const emptyEl=box?.querySelector('.chat-empty');if(emptyEl)emptyEl.remove();
  if(box){box.insertAdjacentHTML('beforeend',`<div class="chat-msg is-user"><div class="chat-meta">我 · ${esc(when(new Date(),true))}</div><div class="chat-bubble">${aiText(text)}</div></div><div class="chat-msg is-ai is-typing"><div class="chat-meta">Tesla AI 助手</div><div class="chat-bubble">正在分析车辆数据…</div></div>`);box.scrollTop=box.scrollHeight;}
@@ -1470,7 +2740,7 @@ async function sendChat(text){
    if(box)box.insertAdjacentHTML('beforeend',`<div class="chat-msg is-ai"><div class="chat-meta">系统提示</div><div class="chat-bubble">${quotaBanner(data.quota)}</div></div>`);
   }else if(data.reply){
    if(input)input.value='';
-   if(box)box.insertAdjacentHTML('beforeend',`<div class="chat-msg is-ai"><div class="chat-meta">Tesla AI 助手 · ${esc(data.reply.time_bj||when(new Date(),true))}</div><div class="chat-bubble">${aiText(data.reply.content)}</div></div>`);
+   if(box)box.insertAdjacentHTML('beforeend',`<div class="chat-msg is-ai"><div class="chat-meta">Tesla AI 助手 · ${esc(data.reply.time_bj||when(new Date(),true))}</div><div class="chat-bubble">${aiText(data.reply.content)}${Journal.references(data.reply)}</div></div>`);
    if(data.quota&&$('#ai-quota-pill'))$('#ai-quota-pill').textContent=quotaMeta(data.quota)||'';
   }
  }catch(e){
@@ -1512,7 +2782,79 @@ document.addEventListener('click',async e=>{
  }
  const chip=e.target.closest('button[data-chat-prompt]');
  if(chip){sendChat(chip.dataset.chatPrompt);return;}
- if(e.target.closest('button[data-model-demo]')){state.demoDoors=!state.demoDoors;if(state.view==='overview'&&state.summary)overview();return;}
+ const ctrlTab=e.target.closest('button[data-ctrl-tab]');
+ if(ctrlTab){state.controlTab=ctrlTab.dataset.ctrlTab;if(state.view==='control')$('#view').innerHTML=renderControlView();return;}
+ const seatBtn=e.target.closest('button[data-ctrl-seat]');
+ if(seatBtn){state.controlSeat=Number(seatBtn.dataset.ctrlSeat||0);document.querySelectorAll('.ctrl-seat-btn').forEach(b=>b.classList.toggle('active',Number(b.dataset.ctrlSeat)===state.controlSeat));return;}
+ const seatLv=e.target.closest('button[data-ctrl-seat-level]');
+ if(seatLv){sendVehicleControl('remote_seat_heater_request',{heater:Number(state.controlSeat||0),level:Number(seatLv.dataset.ctrlSeatLevel||0)});return;}
+ const stepBtn=e.target.closest('button[data-ctrl-step]');
+ if(stepBtn){const inp=$(stepBtn.dataset.ctrlStep);if(inp){const mn=Number(inp.min||0),mx=Number(inp.max||100),nv=Math.max(mn,Math.min(mx,Number(inp.value||0)+Number(stepBtn.dataset.step||0)));inp.value=String(nv);inp.dispatchEvent(new Event('input',{bubbles:true}));}return;}
+ const presetBtn=e.target.closest('button[data-ctrl-preset]');
+ if(presetBtn){const inp=$(presetBtn.dataset.ctrlPreset);if(inp){inp.value=String(presetBtn.dataset.val);inp.dispatchEvent(new Event('input',{bubbles:true}));}return;}
+ const tempSync=e.target.closest('button[data-ctrl-temp-sync]');
+ if(tempSync){const v=String(tempSync.dataset.ctrlTempSync||22),d=$('#ctrl-dtemp'),p=$('#ctrl-ptemp');if(d){d.value=v;d.dispatchEvent(new Event('input',{bubbles:true}));}if(p){p.value=v;p.dispatchEvent(new Event('input',{bubbles:true}));}return;}
+ const ctrlBtn=e.target.closest('[data-ctrl-cmd]');
+ if(ctrlBtn){
+  let p={};try{p=JSON.parse(ctrlBtn.dataset.ctrlParams||'{}');}catch{}
+  sendVehicleControl(ctrlBtn.dataset.ctrlCmd,p,ctrlBtn.dataset.ctrlConfirm||'');return;
+ }
+ const valetBtn=e.target.closest('button[data-ctrl-valet]');
+ if(valetBtn){
+  const f=valetBtn.closest('form'),on=valetBtn.dataset.ctrlValet==='on',pw=(f?.querySelector('[name="password"]')?.value||'').trim();
+  const msg=on?'确认要开启代客模式吗？':'确认要关闭代客模式吗？';
+  sendVehicleControl('set_valet_mode',pw?{on,password:pw}:{on},msg);return;
+ }
+ const pinBtn=e.target.closest('button[data-ctrl-pindrive]');
+ if(pinBtn){
+  const f=pinBtn.closest('form'),on=pinBtn.dataset.ctrlPindrive==='on',pw=(f?.querySelector('[name="password"]')?.value||'').trim();
+  sendVehicleControl('set_pin_to_drive',{on,password:pw},on?'确认要开启驾驶密码保护吗？':'确认要关闭驾驶密码保护吗？');return;
+ }
+ const spdBtn=e.target.closest('button[data-ctrl-speedpin]');
+ if(spdBtn){
+  const f=spdBtn.closest('form'),act=spdBtn.dataset.ctrlSpeedpin,pin=(f?.querySelector('[name="pin"]')?.value||'').trim();
+  if(act==='activate')sendVehicleControl('speed_limit_activate',{pin},'确认要开启限速模式吗？');
+  else if(act==='deactivate')sendVehicleControl('speed_limit_deactivate',{pin});
+  else sendVehicleControl('speed_limit_clear_pin',{pin},'确认要清除限速密码吗？');
+  return;
+ }
+ const copBtn=e.target.closest('button[data-ctrl-cop]');
+ if(copBtn){
+  const f=copBtn.closest('form'),fan=!!f?.querySelector('#ctrl-cop-fan')?.checked;
+  sendVehicleControl('set_cabin_overheat_protection',{on:copBtn.dataset.ctrlCop==='on',fan_only:fan});return;
+ }
+ const autoSeatBtn=e.target.closest('button[data-ctrl-autoseat]');
+ if(autoSeatBtn){
+  const f=autoSeatBtn.closest('form'),pos=Number(f?.querySelector('[name="auto_seat_position"]')?.value||1);
+  sendVehicleControl('remote_auto_seat_climate_request',{auto_seat_position:pos,auto_climate_on:autoSeatBtn.dataset.ctrlAutoseat==='on'});return;
+ }
+ if(e.target.closest('#ctrl-refresh')){loadControlView(state.epoch,true);return;}
+ if(e.target.closest('#ctrl-lock-now')||e.target.closest('#auto-lock-now')){
+  api('/api/control/lock',{method:'POST',body:'{}'}).then(()=>{
+   state.controlUnlocked=false;state.controlData={unlocked:false};state.autoData={unlocked:false};
+   state.autoDraft=null;state.autoDraftId=null;state.autoDryRun=null;state.controlLastResult=null;
+   $('#view').innerHTML=state.view==='automation'?renderAutomationView():renderControlView();
+   toast('控制中心已锁定');
+  }).catch(err=>toast(err.message));return;
+ }
+ if(e.target.closest('#ctrl-oauth-start')){
+  const btn=e.target.closest('#ctrl-oauth-start');btn.disabled=true;
+  api('/api/control/oauth-start',{method:'POST',body:'{}'}).then(d=>{
+   state.controlOAuthState=d.state||'';state.controlOAuthUrl=d.url||'';
+   if(d.url)window.open(d.url,'_blank','noopener');
+   const ex=$('#ctrl-oauth-exchange');if(ex)ex.hidden=false;
+   toast('已打开 Tesla 官方授权页，完成授权后请点击同步令牌');
+  }).catch(err=>toast(err.message)).finally(()=>{btn.disabled=false;});return;
+ }
+ if(e.target.closest('#ctrl-oauth-exchange')){
+  const btn=e.target.closest('#ctrl-oauth-exchange');btn.disabled=true;
+  api('/api/control/oauth-exchange',{method:'POST',body:JSON.stringify({state:state.controlOAuthState})}).then(d=>{
+   if(d.has_vehicle_cmds&&d.has_charging_cmds)toast('控车授权同步成功');
+   else toast('已同步令牌，但仍缺少控车权限，请在 Tesla 授权页勾选全部控制权限');
+   state.controlOAuthState='';loadControlView(state.epoch,true);
+  }).catch(err=>toast(err.message)).finally(()=>{btn.disabled=false;});return;
+ }
+ if(e.target.closest('button[data-model-demo]')){toggleModel2dDemo(e.target.closest('button[data-model-demo]'));return;}
  if(e.target.closest('button[data-model-labels]')){state.hide2dLabels=!state.hide2dLabels;const st=$('#model3-stage'),btn=e.target.closest('button[data-model-labels]');if(st)st.classList.toggle('hide-labels',state.hide2dLabels);if(btn){btn.classList.toggle('is-active',!state.hide2dLabels);btn.textContent=state.hide2dLabels?'标注关':'标注开';}return;}
  const chgMetric=e.target.closest('button[data-charge-metric]');
  if(chgMetric&&state.chargeDetail){
@@ -1526,9 +2868,9 @@ document.addEventListener('click',async e=>{
   return;
  }
  if(e.target.closest('#replay-play')){toggleDriveReplay();return;}
- if(e.target.closest('#replay-restart')){stopDriveReplay();updateReplayFrame(0);return;}
+ if(e.target.closest('#replay-restart')){pauseDriveReplay();seekDriveReplay(0);return;}
  const evBtn=e.target.closest('button[data-replay-idx]');
- if(evBtn){updateReplayFrame(Number(evBtn.dataset.replayIdx));return;}
+ if(evBtn){seekDriveReplay(Number(evBtn.dataset.replayIdx));return;}
  if(e.target.closest('#chat-clear')){
   try{await fetchAi('/api/ai/chat/clear',{method:'POST',body:JSON.stringify({car:state.car})});if($('#chat-messages'))$('#chat-messages').innerHTML=renderChatMessages([]);}catch(err){toast(err.message);}
   return;
@@ -1537,20 +2879,209 @@ document.addEventListener('click',async e=>{
  if(nameBar){
   const did=Number(nameBar.dataset.driveId);
   if(e.target.closest('#drive-name-save')){saveDriveName(did,'set',$('#drive-name-input')?.value||'');return;}
-  if(e.target.closest('#drive-name-ai')){saveDriveName(did,'auto');return;}
+  if(e.target.closest('#drive-name-auto')){saveDriveName(did,'auto');return;}
   if(e.target.closest('#drive-name-clear')){saveDriveName(did,'set','');return;}
   const preset=e.target.closest('[data-drive-preset]');
   if(preset){const inp=$('#drive-name-input');if(inp)inp.value=preset.dataset.drivePreset;saveDriveName(did,'set',preset.dataset.drivePreset);return;}
  }
+ if(state.view==='automation'){
+  const ex=e.target.closest('[data-auto-example]');
+  if(ex){const txt=autoExamples[Number(ex.dataset.autoExample)]||'';state.autoPrompt=txt;const inp=$('#auto-prompt-input');if(inp)inp.value=txt;return;}
+  if(e.target.closest('#auto-ai-design')){
+   const txt=($('#auto-prompt-input')?.value||'').trim();
+   if(!txt){toast('请先输入你想让 AI 设计的自动化需求');return;}
+   state.autoPrompt=txt;state.autoDesigning=true;$('#view').innerHTML=renderAutomationView();
+   api('/api/automation/design',{method:'POST',body:JSON.stringify({car:state.car,prompt:txt})}).then(d=>{
+    state.autoDraft=d.rule;state.autoDraftId=null;state.autoDesigner=d.designer;state.autoModel=d.model;state.autoDryRun=d.evaluation;
+    toast('AI 已设计好规则草案，请人工复核确认');
+   }).catch(handleAutoError).finally(()=>{state.autoDesigning=false;$('#view').innerHTML=renderAutomationView();});return;
+  }
+  if(e.target.closest('#auto-new-blank')){state.autoDraft=defaultAutoDraft();state.autoDraftId=null;state.autoDesigner='manual';state.autoModel='手动设计';state.autoDryRun=null;$('#view').innerHTML=renderAutomationView();return;}
+  if(e.target.closest('#auto-cancel-draft')){state.autoDraft=null;state.autoDraftId=null;state.autoDryRun=null;$('#view').innerHTML=renderAutomationView();return;}
+  const dBtn=e.target.closest('[data-auto-day]');
+  if(dBtn&&state.autoDraft){
+   const n=Number(dBtn.dataset.autoDay),ds=new Set(state.autoDraft.schedule?.days||[]);
+   if(ds.has(n)&&ds.size>1)ds.delete(n);else ds.add(n);
+   state.autoDraft.schedule.days=[...ds].sort((a,b)=>a-b);$('#view').innerHTML=renderAutomationView();return;
+  }
+  const dp=e.target.closest('[data-auto-daypreset]');
+  if(dp&&state.autoDraft){
+   const p=dp.dataset.autoDaypreset;
+   state.autoDraft.schedule.days=p==='work'?[1,2,3,4,5]:(p==='weekend'?[6,7]:[1,2,3,4,5,6,7]);
+   $('#view').innerHTML=renderAutomationView();return;
+  }
+  const addC=e.target.closest('[data-auto-addcond]');
+  if(addC&&state.autoDraft){
+   const t=addC.dataset.autoAddcond;
+   const def={parked_state:{type:'parked_state',value:'parked'},location_name:{type:'location_name',name:'',radius_m:250},outside_temp:{type:'outside_temp',op:'<=',value:10},inside_temp:{type:'inside_temp',op:'>=',value:35},battery_level:{type:'battery_level',op:'<=',value:40},locked:{type:'locked',value:'unlocked'}}[t];
+   if(def){state.autoDraft.conditions.push(def);$('#view').innerHTML=renderAutomationView();}return;
+  }
+  const delC=e.target.closest('[data-auto-del-cond]');
+  if(delC&&state.autoDraft){state.autoDraft.conditions.splice(Number(delC.dataset.autoDelCond),1);$('#view').innerHTML=renderAutomationView();return;}
+  const resLoc=e.target.closest('[data-auto-resolve]');
+  if(resLoc&&state.autoDraft){
+   const idx=Number(resLoc.dataset.autoResolve),c=state.autoDraft.conditions[idx];
+   if(!c?.name){toast('请先填写地点名称');return;}
+   api('/api/automation/resolve-place',{method:'POST',body:JSON.stringify({car:state.car,name:c.name})}).then(res=>{
+    Object.assign(c,res.location||{});$('#view').innerHTML=renderAutomationView();
+    toast(res.location?.lat!=null?'地点坐标检索成功':'未能在高德检索到精确坐标，可点击用当前车位置');
+   }).catch(handleAutoError);return;
+  }
+  const useCar=e.target.closest('[data-auto-usecar]');
+  if(useCar&&state.autoDraft){
+   const idx=Number(useCar.dataset.autoUsecar),sn=state.autoData?.snapshot||{};
+   if(sn.latitude==null||sn.longitude==null){toast('暂无车辆当前坐标');return;}
+   Object.assign(state.autoDraft.conditions[idx],{lat:sn.latitude,lon:sn.longitude,source:'vehicle_current',formatted_address:'当前车辆坐标'});
+   $('#view').innerHTML=renderAutomationView();toast('已填入当前车辆坐标');return;
+  }
+  if(e.target.closest('#auto-add-action')&&state.autoDraft){state.autoDraft.actions.push({command:'flash_lights',params:{}});$('#view').innerHTML=renderAutomationView();return;}
+  const delA=e.target.closest('[data-auto-del-act]');
+  if(delA&&state.autoDraft){if(state.autoDraft.actions.length>1){state.autoDraft.actions.splice(Number(delA.dataset.autoDelAct),1);$('#view').innerHTML=renderAutomationView();}else toast('至少保留一个执行动作');return;}
+  if(e.target.closest('#auto-dryrun-btn')&&state.autoDraft){
+   api('/api/automation/dry-run',{method:'POST',body:JSON.stringify({car:state.car,rule:state.autoDraft})}).then(res=>{
+    state.autoDryRun=res.evaluation;$('#view').innerHTML=renderAutomationView();
+   }).catch(handleAutoError);return;
+  }
+  if(e.target.closest('#auto-save-draft')){saveOrApproveAutomation('draft_review');return;}
+  if(e.target.closest('#auto-approve-btn')){saveOrApproveAutomation('active');return;}
+  const ed=e.target.closest('[data-auto-edit]');
+  if(ed){const row=(state.autoData?.rules||[]).find(r=>r.id===Number(ed.dataset.autoEdit));if(row){state.autoDraft=JSON.parse(JSON.stringify(row.rule_json));state.autoDraftId=row.id;state.autoPrompt=row.prompt||'';state.autoModel=row.designer||'';state.autoDryRun=null;$('#view').innerHTML=renderAutomationView();}return;}
+  const tst=e.target.closest('[data-auto-test]');
+  if(tst){api('/api/automation/dry-run',{method:'POST',body:JSON.stringify({car:state.car,id:Number(tst.dataset.autoTest)})}).then(res=>{toast(res.evaluation?.matched?'试运行：全部条件已满足':'试运行：当前暂不满足触发条件');loadAutomationView(state.epoch,true);}).catch(handleAutoError);return;}
+  const tog=e.target.closest('[data-auto-toggle]');
+  if(tog){
+   const id=Number(tog.dataset.autoToggle),target=tog.dataset.target;
+   (async()=>{
+    if(target==='active'&&!state.autoData?.unlocked){const ok=await ensureControlUnlockModal();if(!ok)return;}
+    await api('/api/automation/status',{method:'POST',body:JSON.stringify({car:state.car,id,status:target})});
+    toast(target==='active'?'自动化规则已启用':'自动化规则已暂停');loadAutomationView(state.epoch,true);
+   })().catch(handleAutoError);return;
+  }
+  const rnow=e.target.closest('[data-auto-runnow]');
+  if(rnow){
+   const id=Number(rnow.dataset.autoRunnow);
+   (async()=>{
+    if(!state.autoData?.unlocked){const ok=await ensureControlUnlockModal();if(!ok)return;}
+    const res=await api('/api/automation/run',{method:'POST',body:JSON.stringify({car:state.car,id,force:true})});
+    toast(res.ok?'自动化动作已全部执行':'部分动作未执行成功，请查看下方日志');loadAutomationView(state.epoch,true);
+   })().catch(handleAutoError);return;
+  }
+  const delR=e.target.closest('[data-auto-del]');
+  if(delR){
+   const id=Number(delR.dataset.autoDel);
+   (async()=>{
+    if(!state.autoData?.unlocked){const ok=await ensureControlUnlockModal();if(!ok)return;}
+    await api('/api/automation/delete',{method:'POST',body:JSON.stringify({car:state.car,id})});
+    toast('已删除自动化规则');loadAutomationView(state.epoch,true);
+   })().catch(handleAutoError);return;
+  }
+  if(e.target.closest('#auto-ntfy-save')){
+   const ntfy_url=($('#auto-ntfy-url')?.value||'').trim(),ntfy_enabled=!!$('#auto-ntfy-enabled')?.checked;
+   api('/api/automation/notify-save',{method:'POST',body:JSON.stringify({car:state.car,ntfy_url,ntfy_enabled})}).then(res=>{
+    if(state.autoData)state.autoData.ntfy=res.ntfy;
+    state.autoNtfyResult={ok:true,message:'ntfy 通知配置已保存',url:res.ntfy?.ntfy_url||ntfy_url,at:when(new Date(),true)};
+    $('#view').innerHTML=renderAutomationView();toast('ntfy 通知配置已保存');
+   }).catch(handleAutoError);return;
+  }
+  if(e.target.closest('#auto-ntfy-test')){
+   const ntfy_url=($('#auto-ntfy-url')?.value||'').trim();
+   state.autoNtfyTesting=true;$('#view').innerHTML=renderAutomationView();
+   api('/api/automation/notify-test',{method:'POST',body:JSON.stringify({car:state.car,ntfy_url})}).then(res=>{
+    state.autoNtfyResult={ok:!!res.ok,message:res.message||'测试通知发送成功',url:res.ntfy_url||ntfy_url,at:when(new Date(),true)};
+    toast(state.autoNtfyResult.message);
+   }).catch(err=>{
+    state.autoNtfyResult={ok:false,message:err.message||'测试通知发送失败',url:ntfy_url,at:when(new Date(),true)};
+    handleAutoError(err);
+   }).finally(()=>{state.autoNtfyTesting=false;if(state.view==='automation')$('#view').innerHTML=renderAutomationView();});return;
+  }
+ }
 });
 document.addEventListener('input',e=>{
- if(e.target.id==='replay-slider')updateReplayFrame(Number(e.target.value));
+ if(e.target.id==='replay-slider'){seekDriveReplay(Number(e.target.value));return;}
+ if(state.view==='automation'&&state.autoDraft){
+  const d=state.autoDraft;
+  if(e.target.id==='auto-prompt-input'){state.autoPrompt=e.target.value;return;}
+  if(e.target.id==='auto-rule-name'){d.name=e.target.value;return;}
+  if(e.target.id==='auto-start-time'){d.schedule.start_time=e.target.value;return;}
+  if(e.target.id==='auto-end-time'){d.schedule.end_time=e.target.value;return;}
+  if(e.target.id==='auto-cooldown'){d.cooldown_min=Number(e.target.value||60);return;}
+  if(e.target.dataset.autoCond!=null){
+   const c=d.conditions[Number(e.target.dataset.autoCond)],f=e.target.dataset.field;
+   if(c&&f){c[f]=(f==='radius_m'||(f==='value'&&['outside_temp','inside_temp','battery_level'].includes(c.type)))?Number(e.target.value):e.target.value;}
+   return;
+  }
+  if(e.target.dataset.autoAct!=null){
+   const a=d.actions[Number(e.target.dataset.autoAct)],pf=e.target.dataset.pfield;
+   if(a&&pf){a.params=a.params||{};a.params[pf]=(pf==='command')?e.target.value:(pf==='on'?e.target.value==='true':Number(e.target.value));}
+   return;
+  }
+ }
+ const b=e.target.dataset?.ctrlBind;
+ if(b){
+  const v=Number(e.target.value),out=document.querySelector(`[data-ctrl-readout="${b}"]`);
+  if(out){
+   if(b==='speed')out.textContent=`${Math.round(v*1.60934)} km/h`;
+   else if(b==='dtemp'||b==='ptemp')out.textContent=`${fmt(v)}°C`;
+   else if(b==='soc')out.textContent=`${Math.round(v)}%`;
+   else if(b==='amps')out.textContent=`${Math.round(v)} A`;
+  }
+ }
 });
 document.addEventListener('change',e=>{
- if(e.target.id==='replay-speed'){replayState.speed=Number(e.target.value)||2;if(replayState.playing){toggleDriveReplay();toggleDriveReplay();}}
+ if(e.target.id==='replay-speed'){setReplaySpeed(e.target.value);return;}
+ if(state.view==='automation'&&state.autoDraft){
+  const d=state.autoDraft;
+  if(e.target.id==='auto-wake'){d.wake_if_asleep=!!e.target.checked;return;}
+  if(e.target.dataset.autoCond!=null){
+   const c=d.conditions[Number(e.target.dataset.autoCond)],f=e.target.dataset.field;
+   if(c&&f){c[f]=(f==='radius_m'||(f==='value'&&['outside_temp','inside_temp','battery_level'].includes(c.type)))?Number(e.target.value):e.target.value;}
+   return;
+  }
+  if(e.target.dataset.autoAct!=null){
+   const idx=Number(e.target.dataset.autoAct),a=d.actions[idx],f=e.target.dataset.field,pf=e.target.dataset.pfield;
+   if(a&&f==='command'){
+    const def=autoActionCatalog.find(x=>x[0]===e.target.value);
+    d.actions[idx]={command:e.target.value,params:JSON.parse(JSON.stringify(def?def[2]:{}))};
+    $('#view').innerHTML=renderAutomationView();return;
+   }
+   if(a&&pf){a.params=a.params||{};a.params[pf]=(pf==='command')?e.target.value:(pf==='on'?e.target.value==='true':Number(e.target.value));}
+  }
+ }
 });
 document.addEventListener('submit',e=>{
- if(e.target.id==='chat-form'){e.preventDefault();sendChat($('#chat-input')?.value);}
+ if(e.target.id==='chat-form'){e.preventDefault();sendChat($('#chat-input')?.value);return;}
+ if(e.target.id==='control-unlock-form'){
+  e.preventDefault();
+  const inp=$('#control-password'),err=$('#control-unlock-error'),btn=$('#control-unlock-btn');
+  if(err)err.textContent='';if(btn)btn.disabled=true;
+  api('/api/control/unlock',{method:'POST',body:JSON.stringify({password:inp?.value||''})}).then(()=>{
+   if(inp)inp.value='';
+   state.controlUnlocked=true;
+   if(state.view==='automation')loadAutomationView(state.epoch,false);
+   else loadControlView(state.epoch,false);
+  }).catch(ex=>{
+   if(err)err.textContent=ex.message||'控制密码不正确';
+  }).finally(()=>{if(btn)btn.disabled=false;});
+  return;
+ }
+ const cf=e.target.closest('form[data-ctrl-form]');
+ if(cf){
+  e.preventDefault();
+  const kind=cf.dataset.ctrlForm,fd=new FormData(cf);
+  if(kind==='remote_boombox')sendVehicleControl('remote_boombox',{sound:Number(fd.get('sound')||0)});
+  else if(kind==='speed_limit_set_limit')sendVehicleControl('speed_limit_set_limit',{limit_mph:Number(fd.get('limit_mph')||75)});
+  else if(kind==='set_temps')sendVehicleControl('set_temps',{driver_temp:Number(fd.get('driver_temp')||22),passenger_temp:Number(fd.get('passenger_temp')||22)});
+  else if(kind==='remote_seat_heater_request')sendVehicleControl('remote_seat_heater_request',{heater:Number(fd.get('heater')||0),level:Number(fd.get('level')||0)});
+  else if(kind==='remote_seat_cooler_request')sendVehicleControl('remote_seat_cooler_request',{seat_position:Number(fd.get('seat_position')||1),seat_cooler_level:Number(fd.get('seat_cooler_level')||0)});
+  else if(kind==='set_charge_limit')sendVehicleControl('set_charge_limit',{percent:Number(fd.get('percent')||80)});
+  else if(kind==='set_charging_amps')sendVehicleControl('set_charging_amps',{charging_amps:Number(fd.get('charging_amps')||16)});
+  else if(kind==='sched_charge')sendVehicleControl('set_scheduled_charging',{enable:!!cf.querySelector('[name="enable"]')?.checked,time:hhmmMinutes(fd.get('time'),1380)});
+  else if(kind==='sched_dep')sendVehicleControl('set_scheduled_departure',{enable:!!cf.querySelector('[name="enable"]')?.checked,departure_time:hhmmMinutes(fd.get('departure_time'),480),preconditioning_enabled:!!cf.querySelector('[name="preconditioning"]')?.checked,off_peak_charging_enabled:!!cf.querySelector('[name="off_peak"]')?.checked,off_peak_hours_end_time:hhmmMinutes(fd.get('off_peak_end'),360)});
+  else if(kind==='share')sendVehicleControl('share',{address:String(fd.get('address')||'').trim()});
+  else if(kind==='navigation_gps_request')sendVehicleControl('navigation_gps_request',{lat:Number(fd.get('lat')),lon:Number(fd.get('lon')),order:1});
+  else if(kind==='schedule_software_update')sendVehicleControl('schedule_software_update',{offset_sec:Number(fd.get('offset_sec')||120)},'确认要预约安装软件更新吗？');
+  else if(kind==='set_vehicle_name')sendVehicleControl('set_vehicle_name',{vehicle_name:String(fd.get('vehicle_name')||'').trim()},'确认要修改车辆名称吗？');
+ }
 });
 document.addEventListener('keydown',e=>{
  if(e.key==='Escape'){
@@ -1570,4 +3101,5 @@ document.addEventListener('fullscreenchange',()=>{
  }
 });
 
+Journal.setup(sections,icons);
 init();
