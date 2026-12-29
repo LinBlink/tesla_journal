@@ -1342,6 +1342,8 @@ function renderDriveRenameBar(row){
 async function saveDriveName(driveId,action,name=''){
  const bar=$(`.drive-rename-bar[data-drive-id="${driveId}"]`),st=$('#drive-name-status'),saveBtn=$('#drive-name-save'),autoBtn=$('#drive-name-auto'),clrBtn=$('#drive-name-clear'),inp=$('#drive-name-input');
  if(!bar)return;
+ const activeBtn=action==='auto'?autoBtn:(name?saveBtn:clrBtn);
+ if(activeBtn)activeBtn.classList.add('is-task-busy');
  [saveBtn,autoBtn,clrBtn].forEach(b=>{if(b)b.disabled=true;});
  if(st)st.textContent=action==='auto'?'正在比对历史起止地点…':'正在保存行程名称…';
  try{
@@ -1378,6 +1380,7 @@ async function saveDriveName(driveId,action,name=''){
  }catch(err){
   if(st)st.textContent=err.message;toast(err.message);
  }finally{
+  if(activeBtn)activeBtn.classList.remove('is-task-busy');
   [saveBtn,autoBtn,clrBtn].forEach(b=>{if(b)b.disabled=false;});
  }
 }
@@ -2100,6 +2103,54 @@ const ctrlCmdIcons={
  schedule_software_update:'download',cancel_software_update:'x',set_vehicle_name:'tag'
 };
 const ctrlIco=(name,cls='')=>`<span class="ctrl-ico ${cls}" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="${ctrlSvgIcons[name]||''}"/></svg></span>`;
+let activeTaskTimer=null;
+function startTaskTimer(startedAt){
+ if(activeTaskTimer)clearInterval(activeTaskTimer);
+ activeTaskTimer=setInterval(()=>{
+  const sec=Math.max(0,Math.floor((Date.now()-startedAt)/1000));
+  document.querySelectorAll('.task-elapsed-sec').forEach(el=>{el.textContent=`${sec}s`;});
+ },500);
+}
+function stopTaskTimer(){
+ if(activeTaskTimer){clearInterval(activeTaskTimer);activeTaskTimer=null;}
+}
+function renderTaskBanner(task){
+ if(!task)return '';
+ const steps=task.steps||[],idx=Math.min(Math.max(0,Number(task.stage||0)),Math.max(0,steps.length-1));
+ const pct=steps.length?Math.round(((idx+0.65)/steps.length)*100):55;
+ const sec=Math.max(0,Math.floor((Date.now()-(task.startedAt||Date.now()))/1000));
+ const stepHtml=steps.map((s,i)=>{
+  const cls=i<idx?'is-done':(i===idx?'is-active':'');
+  const ico=i<idx?ctrlIco('check','is-sm'):(i===idx?ctrlIco('loader','is-sm ctrl-spin'):ctrlIco('clock','is-sm'));
+  return `<span class="task-step-pill ${cls}">${ico}<span>${esc(s)}</span></span>`;
+ }).join('');
+ return `<div class="task-banner" role="status" aria-live="polite"><div class="task-banner-head"><span class="task-banner-title">${ctrlIco('loader','ctrl-spin')}<span>${esc(task.title||task.label||'任务执行中')}</span></span><span class="task-elapsed-pill">已耗时 <span class="task-elapsed-sec">${sec}s</span></span></div><div class="task-progress-track"><div class="task-progress-fill" style="width:${Math.min(96,Math.max(18,pct))}%"></div></div>${stepHtml?`<div class="task-steps">${stepHtml}</div>`:''}</div>`;
+}
+async function withBtnBusy(btn,busyHtml,fn){
+ if(!btn)return fn();
+ const prev=btn.innerHTML,was=btn.disabled;
+ btn.disabled=true;btn.classList.add('is-task-busy');
+ if(busyHtml)btn.innerHTML=busyHtml;
+ try{return await fn();}
+ finally{
+  btn.classList.remove('is-task-busy');
+  if(btn.isConnected){btn.disabled=was;btn.innerHTML=prev;}
+ }
+}
+function verifyControlOutcome(command,params,refreshed){
+ const t=refreshed?.telemetry||{},st=refreshed?.state?.state||'';
+ if(command==='wake_up')return st==='online'?['已确认车辆在线',true]:['已唤醒，等待上线同步',false];
+ if(command==='door_lock')return t.locked===true?['已确认车门已落锁',true]:['指令已回执，等待遥测确认',false];
+ if(command==='door_unlock')return t.locked===false?['已确认车门已解锁',true]:['指令已回执，等待遥测确认',false];
+ if(command==='auto_conditioning_start')return t.hvac_on===true?['已确认空调已开启',true]:['指令已回执，等待遥测确认',false];
+ if(command==='auto_conditioning_stop')return t.hvac_on===false?['已确认空调已关闭',true]:['指令已回执，等待遥测确认',false];
+ if(command==='set_sentry_mode')return t.sentry_mode===Boolean(params?.on)?(params?.on?['已确认哨兵开启',true]:['已确认哨兵关闭',true]):['指令已回执，等待遥测确认',false];
+ if(command==='charge_port_door_open')return t.charge_port_open===true?['已确认充电口已打开',true]:['指令已回执，等待遥测确认',false];
+ if(command==='charge_port_door_close')return t.charge_port_open===false?['已确认充电口已关闭',true]:['指令已回执，等待遥测确认',false];
+ if(command==='set_charge_limit'&&params?.percent!=null)return Number(t.charge_limit_soc)===Number(params.percent)?['已确认上限同步',true]:['指令已回执，等待遥测确认',false];
+ if(command==='set_temps'&&params?.driver_temp!=null)return Math.abs(Number(t.driver_temp)-Number(params.driver_temp))<0.1?['已确认温度同步',true]:['指令已回执，等待遥测确认',false];
+ return ['车辆网关已回执执行',true];
+}
 const ctrlCmdIco=(cmd,params={})=>{
  if(cmd==='actuate_trunk'&&params?.which_trunk==='front')return ctrlIco('frunk');
  if(cmd==='set_climate_keeper_mode'&&Number(params?.climate_keeper_mode)===2)return ctrlIco('paw');
@@ -2121,7 +2172,7 @@ function renderControlCarStage(d,car){
  const rangeTxt=l.rated_battery_range_km!=null?`${fmt(l.rated_battery_range_km,0)} km`:'—';
  const inTxt=l.inside_temp!=null?`${fmt(l.inside_temp)}°C`:'—';
  const outTxt=l.outside_temp!=null?`${fmt(l.outside_temp)}°C`:'—';
- const busy=state.controlBusy;
+ const busy=state.controlBusy,isBusy=(cmd,p={})=>busy&&busy.key===(cmd+':'+JSON.stringify(p));
  return `<div class="ctrl-car-stage">
   ${busy?'<div class="ctrl-stage-pulse"></div>':''}
   <div class="ctrl-car-caption"><span>${ctrlIco('nav','is-sm')} 车身热点触控</span><span>${esc(carTitle(car))}</span></div>
@@ -2152,12 +2203,12 @@ function renderControlCarStage(d,car){
     ${sentry?'<circle cx="140" cy="104" r="4.5" fill="#e82127"/>':''}
     ${hvacOn?'<ellipse cx="140" cy="170" rx="30" ry="38" fill="#38bdf8" opacity="0.16"/>':''}
    </svg>
-   <button type="button" class="ctrl-hotspot ${ft?'is-warn':''}" style="left:50%;top:11%" data-ctrl-cmd="actuate_trunk" data-ctrl-params='{"which_trunk":"front"}' data-ctrl-confirm="确认要远程弹开前备箱吗？前备箱开启后需手动合上。">${ctrlIco('frunk','is-sm')} 前备箱</button>
-   <button type="button" class="ctrl-hotspot" style="left:19%;top:16%" data-ctrl-cmd="flash_lights" data-ctrl-params="{}">${ctrlIco('light','is-sm')} 闪灯</button>
-   <button type="button" class="ctrl-hotspot ${locked?'is-active':'is-warn'}" style="left:50%;top:36%" data-ctrl-cmd="${locked?'door_unlock':'door_lock'}" data-ctrl-params="{}" ${locked?'data-ctrl-confirm="确认要远程解锁车门吗？"':''}>${ctrlIco(locked?'lock':'unlock','is-sm')} ${locked?'已锁车':'未锁车'}</button>
-   <button type="button" class="ctrl-hotspot ${hvacOn?'is-active':''}" style="left:50%;top:57%" data-ctrl-cmd="${hvacOn?'auto_conditioning_stop':'auto_conditioning_start'}" data-ctrl-params="{}">${ctrlIco('ac','is-sm')} 空调 ${esc(tempTxt)}</button>
-   <button type="button" class="ctrl-hotspot ${port?'is-active':''}" style="left:15%;top:80%" data-ctrl-cmd="${port?'charge_port_door_close':'charge_port_door_open'}" data-ctrl-params="{}">${ctrlIco('port','is-sm')} 充电口</button>
-   <button type="button" class="ctrl-hotspot ${rt?'is-warn':''}" style="left:50%;top:90%" data-ctrl-cmd="actuate_trunk" data-ctrl-params='{"which_trunk":"rear"}' data-ctrl-confirm="确认要开启或关闭后备箱吗？">${ctrlIco('trunk','is-sm')} 后备箱</button>
+   <button type="button" class="ctrl-hotspot ${ft?'is-warn':''} ${isBusy('actuate_trunk',{which_trunk:'front'})?'is-task-busy':''}" style="left:50%;top:11%" data-ctrl-cmd="actuate_trunk" data-ctrl-params='{"which_trunk":"front"}' data-ctrl-confirm="确认要远程弹开前备箱吗？前备箱开启后需手动合上。">${ctrlIco(isBusy('actuate_trunk',{which_trunk:'front'})?'loader':'frunk','is-sm'+(isBusy('actuate_trunk',{which_trunk:'front'})?' ctrl-spin':''))} 前备箱</button>
+   <button type="button" class="ctrl-hotspot ${isBusy('flash_lights')?'is-task-busy':''}" style="left:19%;top:16%" data-ctrl-cmd="flash_lights" data-ctrl-params="{}">${ctrlIco(isBusy('flash_lights')?'loader':'light','is-sm'+(isBusy('flash_lights')?' ctrl-spin':''))} 闪灯</button>
+   <button type="button" class="ctrl-hotspot ${locked?'is-active':'is-warn'} ${isBusy(locked?'door_unlock':'door_lock')?'is-task-busy':''}" style="left:50%;top:36%" data-ctrl-cmd="${locked?'door_unlock':'door_lock'}" data-ctrl-params="{}" ${locked?'data-ctrl-confirm="确认要远程解锁车门吗？"':''}>${ctrlIco(isBusy(locked?'door_unlock':'door_lock')?'loader':(locked?'lock':'unlock'),'is-sm'+(isBusy(locked?'door_unlock':'door_lock')?' ctrl-spin':''))} ${locked?'已锁车':'未锁车'}</button>
+   <button type="button" class="ctrl-hotspot ${hvacOn?'is-active':''} ${isBusy(hvacOn?'auto_conditioning_stop':'auto_conditioning_start')?'is-task-busy':''}" style="left:50%;top:57%" data-ctrl-cmd="${hvacOn?'auto_conditioning_stop':'auto_conditioning_start'}" data-ctrl-params="{}">${ctrlIco(isBusy(hvacOn?'auto_conditioning_stop':'auto_conditioning_start')?'loader':'ac','is-sm'+(isBusy(hvacOn?'auto_conditioning_stop':'auto_conditioning_start')?' ctrl-spin':''))} 空调 ${esc(tempTxt)}</button>
+   <button type="button" class="ctrl-hotspot ${port?'is-active':''} ${isBusy(port?'charge_port_door_close':'charge_port_door_open')?'is-task-busy':''}" style="left:15%;top:80%" data-ctrl-cmd="${port?'charge_port_door_close':'charge_port_door_open'}" data-ctrl-params="{}">${ctrlIco(isBusy(port?'charge_port_door_close':'charge_port_door_open')?'loader':'port','is-sm'+(isBusy(port?'charge_port_door_close':'charge_port_door_open')?' ctrl-spin':''))} 充电口</button>
+   <button type="button" class="ctrl-hotspot ${rt?'is-warn':''} ${isBusy('actuate_trunk',{which_trunk:'rear'})?'is-task-busy':''}" style="left:50%;top:90%" data-ctrl-cmd="actuate_trunk" data-ctrl-params='{"which_trunk":"rear"}' data-ctrl-confirm="确认要开启或关闭后备箱吗？">${ctrlIco(isBusy('actuate_trunk',{which_trunk:'rear'})?'loader':'trunk','is-sm'+(isBusy('actuate_trunk',{which_trunk:'rear'})?' ctrl-spin':''))} 后备箱</button>
   </div>
   <div class="ctrl-stage-hud">
    <div class="ctrl-hud-item">${ctrlIco('battery','is-sm')}<div class="ctrl-hud-meta"><strong>${esc(socTxt)}</strong><span>电量</span></div></div>
@@ -2177,7 +2228,7 @@ function renderControlView(){
  const tab=state.controlTab||'security',selSeat=Number(state.controlSeat||0),busy=state.controlBusy;
  const oauthNeeded=!d.has_vehicle_cmds||!d.has_charging_cmds;
  const last=state.controlLastResult;
- const cmdBtn=(cmd,label,params={},cls='',confirmMsg='')=>`<button type="button" class="ctrl-btn ${cls}" data-ctrl-cmd="${cmd}" data-ctrl-params="${esc(JSON.stringify(params))}" ${confirmMsg?`data-ctrl-confirm="${esc(confirmMsg)}"`:''} ${busy?'disabled':''}>${ctrlCmdIco(cmd,params)}<span>${esc(label)}</span></button>`;
+ const cmdBtn=(cmd,label,params={},cls='',confirmMsg='')=>{const k=cmd+':'+JSON.stringify(params||{});const isRun=busy&&busy.key===k;return `<button type="button" class="ctrl-btn ${cls} ${isRun?'is-task-busy':''}" data-ctrl-cmd="${cmd}" data-ctrl-params="${esc(JSON.stringify(params))}" ${confirmMsg?`data-ctrl-confirm="${esc(confirmMsg)}"`:''} ${busy?'disabled':''}>${isRun?ctrlIco('loader','ctrl-spin'):ctrlCmdIco(cmd,params)}<span>${esc(isRun?'执行中…':label)}</span></button>`;};
  const cardHead=(icoName,badgeCls,title,statusText='',statusCls='')=>`<div class="ctrl-card-head"><div class="ctrl-card-title"><span class="ctrl-card-badge ${badgeCls}">${ctrlIco(icoName)}</span><h3>${esc(title)}</h3></div>${statusText?`<span class="ctrl-card-status ${statusCls}">${esc(statusText)}</span>`:''}</div>`;
  const tabsHtml=[
   ['security','常用与安全','shield'],
@@ -2329,8 +2380,8 @@ function renderControlView(){
  }
 
  const histRows=(d.history||[]).map(r=>`<tr><td>${esc(when(r.created_at,true))}</td><td><div class="ctrl-hist-cmd"><span class="ctrl-hist-ico">${ctrlCmdIco(r.command,r.params||{})}</span><div><strong>${esc(ctrlCmdNames[r.command]||r.command)}</strong><div class="small muted">${esc(r.command)}</div></div></div></td><td><code>${esc(JSON.stringify(r.params||{}))}</code></td><td><span class="ctrl-status-tag ${r.ok?'is-ok':'is-err'}">${ctrlIco(r.ok?'check':'x','is-sm')} ${r.ok?'成功':'失败'} (${esc(String(r.status))})</span></td><td>${esc(r.reason||'—')}</td></tr>`).join('');
- const sleepBanner=st!=='online'?`<div class="ctrl-sleep-hint"><span class="ctrl-sleep-copy">${ctrlIco('moon','is-sm')} <span>车辆当前处于「${esc(stateNames[st]||st)}」状态 · 发送任意指令将自动唤醒后执行</span></span><button type="button" class="ctrl-btn is-accent" data-ctrl-cmd="wake_up" data-ctrl-params="{}" ${busy?'disabled':''}>${ctrlIco('wake','is-sm')}<span>立即唤醒车辆</span></button></div>`:'';
- const busyBanner=busy?`<div class="ctrl-busy-banner">${ctrlIco('loader','ctrl-spin')}<span>${busy.waking?'正在自动唤醒车辆并执行':'正在执行'}：${esc(busy.label)}…</span></div>`:'';
+ const sleepBanner=st!=='online'?`<div class="ctrl-sleep-hint"><span class="ctrl-sleep-copy">${ctrlIco('moon','is-sm')} <span>车辆当前处于「${esc(stateNames[st]||st)}」状态 · 发送任意指令将自动唤醒后执行</span></span><button type="button" class="ctrl-btn is-accent ${busy&&busy.command==='wake_up'?'is-task-busy':''}" data-ctrl-cmd="wake_up" data-ctrl-params="{}" ${busy?'disabled':''}>${ctrlIco(busy&&busy.command==='wake_up'?'loader':'wake','is-sm'+(busy&&busy.command==='wake_up'?' ctrl-spin':''))}<span>${busy&&busy.command==='wake_up'?'唤醒中…':'立即唤醒车辆'}</span></button></div>`:'';
+ const busyBanner=busy?renderTaskBanner(busy):'';
 
  return `<div class="ctrl-shell">
   <div class="ctrl-hero-grid">
@@ -2347,12 +2398,13 @@ function renderControlView(){
     ${busyBanner}
     ${sleepBanner}
     <div class="ctrl-tile-grid">
-     <button type="button" class="ctrl-tile ${locked?'is-ok':'is-danger'}" data-ctrl-cmd="${locked?'door_unlock':'door_lock'}" data-ctrl-params="{}" ${locked?'data-ctrl-confirm="确认要远程解锁车门吗？"':''} ${busy?'disabled':''}><div class="ctrl-tile-top"><span class="ctrl-tile-ico">${ctrlIco(locked?'lock':'unlock')}</span><span class="ctrl-tile-state">${locked?'已锁车':'未锁车'}</span></div><strong>${locked?'解锁车门':'锁车门'}</strong><small>一键切换全车门锁</small></button>
-     <button type="button" class="ctrl-tile ${hvacOn?'is-on':''}" data-ctrl-cmd="${hvacOn?'auto_conditioning_stop':'auto_conditioning_start'}" data-ctrl-params="{}" ${busy?'disabled':''}><div class="ctrl-tile-top"><span class="ctrl-tile-ico">${ctrlIco('ac')}</span><span class="ctrl-tile-state">${hvacOn?'运行中':'已关闭'}</span></div><strong>${hvacOn?'关闭空调':'开启空调'}</strong><small>车内 ${fmt(l.inside_temp)}°C · 设定 ${fmt(drvTemp)}°C</small></button>
-     <button type="button" class="ctrl-tile ${sentry?'is-ok':''}" data-ctrl-cmd="set_sentry_mode" data-ctrl-params='${JSON.stringify({on:!sentry})}' ${busy?'disabled':''}><div class="ctrl-tile-top"><span class="ctrl-tile-ico">${ctrlIco('sentry')}</span><span class="ctrl-tile-state">${sentry?'守护中':'未开启'}</span></div><strong>${sentry?'关闭哨兵':'开启哨兵'}</strong><small>驻车环境监控录像</small></button>
-     <button type="button" class="ctrl-tile" data-ctrl-cmd="window_control" data-ctrl-params='{"command":"vent"}' ${busy?'disabled':''}><div class="ctrl-tile-top"><span class="ctrl-tile-ico">${ctrlIco('window')}</span><span class="ctrl-tile-state">快捷</span></div><strong>车窗通风</strong><small>四窗微开透气散热</small></button>
-     <button type="button" class="ctrl-tile ${port?'is-ok':''}" data-ctrl-cmd="${port?'charge_port_door_close':'charge_port_door_open'}" data-ctrl-params="{}" ${busy?'disabled':''}><div class="ctrl-tile-top"><span class="ctrl-tile-ico">${ctrlIco('port')}</span><span class="ctrl-tile-state">${port?'已打开':'已关闭'}</span></div><strong>${port?'关闭充电口':'打开充电口'}</strong><small>电量 ${fmt(l.battery_level,0)}% · 上限 ${fmt(socLim,0)}%</small></button>
-     <button type="button" class="ctrl-tile" data-ctrl-cmd="flash_lights" data-ctrl-params="{}" ${busy?'disabled':''}><div class="ctrl-tile-top"><span class="ctrl-tile-ico">${ctrlIco('light')}</span><span class="ctrl-tile-state">寻车</span></div><strong>闪灯寻车</strong><small>车外灯光闪烁提示</small></button>
+     ${[[locked?'door_unlock':'door_lock',{},locked?'is-ok':'is-danger',locked?'lock':'unlock',locked?'已锁车':'未锁车',locked?'解锁车门':'锁车门','一键切换全车门锁',locked?'确认要远程解锁车门吗？':''],
+        [hvacOn?'auto_conditioning_stop':'auto_conditioning_start',{},hvacOn?'is-on':'','ac',hvacOn?'运行中':'已关闭',hvacOn?'关闭空调':'开启空调',`车内 ${fmt(l.inside_temp)}°C · 设定 ${fmt(drvTemp)}°C`,''],
+        ['set_sentry_mode',{on:!sentry},sentry?'is-ok':'','sentry',sentry?'守护中':'未开启',sentry?'关闭哨兵':'开启哨兵','驻车环境监控录像',''],
+        ['window_control',{command:'vent'},'','window','快捷','车窗通风','四窗微开透气散热',''],
+        [port?'charge_port_door_close':'charge_port_door_open',{},port?'is-ok':'','port',port?'已打开':'已关闭',port?'关闭充电口':'打开充电口',`电量 ${fmt(l.battery_level,0)}% · 上限 ${fmt(socLim,0)}%`,''],
+        ['flash_lights',{},'','light','寻车','闪灯寻车','车外灯光闪烁提示','']
+     ].map(([cmd,p,cls,ico,stTxt,lbl,sub,cfm])=>{const isRun=busy&&busy.key===(cmd+':'+JSON.stringify(p));return `<button type="button" class="ctrl-tile ${cls} ${isRun?'is-task-busy':''}" data-ctrl-cmd="${cmd}" data-ctrl-params="${esc(JSON.stringify(p))}" ${cfm?`data-ctrl-confirm="${esc(cfm)}"`:''} ${busy?'disabled':''}><div class="ctrl-tile-top"><span class="ctrl-tile-ico">${isRun?ctrlIco('loader','ctrl-spin'):ctrlIco(ico)}</span><span class="ctrl-tile-state">${esc(isRun?'执行中…':stTxt)}</span></div><strong>${esc(lbl)}</strong><small>${esc(sub)}</small></button>`;}).join('')}
     </div>
     <div class="ctrl-pills">
      <span class="ctrl-pill ${d.key_paired?'is-ok':'is-warn'}">${ctrlIco(d.key_paired?'key':'alert','is-sm')} ${d.key_paired?'虚拟钥匙已配对':'虚拟钥匙待配对'}</span>
@@ -2363,7 +2415,7 @@ function renderControlView(){
    </section>
   </div>
   ${oauthNeeded?`<section class="panel ctrl-oauth-card"><div class="ctrl-oauth-copy"><strong>当前官方令牌尚无控车权限（需要补充授权一次）</strong><p>您当前授权仅含只读数据权限，请先点击「前往 Tesla 授权控车」在官网确认授权，再回到此处点「我已授权，同步令牌」。</p></div><div class="ctrl-oauth-actions"><button type="button" class="button primary" id="ctrl-oauth-start">前往 Tesla 授权控车</button><button type="button" class="button small-button" id="ctrl-oauth-exchange" ${state.controlOAuthState?'':'hidden'}>我已授权，同步令牌</button></div></section>`:''}
-  ${last?`<div class="ctrl-result ${last.ok?'is-ok':'is-err'}"><span class="ctrl-result-main">${ctrlIco(last.ok?'check':'x')} ${ctrlCmdIco(last.command)} <strong>${esc(ctrlCmdNames[last.command]||last.command)}</strong> · ${last.ok?'执行成功':'执行未成功'}（${esc(String(last.status))}${last.autoWoke?' · 已自动唤醒':''}${last.reason?' · '+esc(last.reason):''}）</span><small>${esc(last.at)}</small></div>`:''}
+  ${last?`<div class="ctrl-result ${last.ok?'is-ok':'is-err'} ${last.justFinished?'task-flash':''}"><span class="ctrl-result-main">${ctrlIco(last.ok?'check':'x')} ${ctrlCmdIco(last.command)} <strong>${esc(ctrlCmdNames[last.command]||last.command)}</strong> · ${last.ok?'执行成功':'执行未成功'}（${esc(String(last.status))}${last.autoWoke?' · 已自动唤醒':''}${last.reason?' · '+esc(last.reason):''}）${last.verifiedText?`<span class="ctrl-verify-badge ${last.verifiedOk?'':'is-pending'}">${ctrlIco(last.verifiedOk?'check':'clock','is-sm')} ${esc(last.verifiedText)}</span>`:''}</span><small>${esc(last.at)}</small></div>`:''}
   <div class="ctrl-tabs" role="tablist">${tabsHtml}</div>
   ${body}
   <section class="panel ctrl-history"><div class="panel-head"><div class="ctrl-card-title"><span class="ctrl-card-badge">${ctrlIco('clock')}</span><div><h3>指令审计日志</h3><p>保留最近 20 条远程控制记录</p></div></div></div><div class="table-wrap"><table><thead><tr><th>时间</th><th>指令</th><th>参数</th><th>结果</th><th>回执说明</th></tr></thead><tbody>${histRows||'<tr><td colspan="5" class="muted">暂无控制指令记录</td></tr>'}</tbody></table></div></section>
@@ -2401,24 +2453,52 @@ async function sendVehicleControl(command,params={},confirmText=''){
   const ok=await confirmControlAction(confirmText);
   if(!ok)return;
  }
- const st=state.controlData?.state?.state||'unknown';
- state.controlBusy={command,label:ctrlCmdNames[command]||command,waking:st!=='online'&&command!=='wake_up'};
+ const st=state.controlData?.state?.state||'unknown',waking=st!=='online'&&command!=='wake_up',startedAt=Date.now();
+ const steps=command==='wake_up'?['发送唤醒请求','等待车辆上线','同步状态确认']:['检查并唤醒车辆','下发控制指令','回执与状态确认'];
+ state.controlBusy={
+  key:command+':'+JSON.stringify(params||{}),
+  command,label:ctrlCmdNames[command]||command,waking,startedAt,
+  stage:waking?0:(command==='wake_up'?1:1),
+  title:(waking?'自动唤醒并执行：':'正在执行指令：')+(ctrlCmdNames[command]||command),
+  steps
+ };
+ startTaskTimer(startedAt);
  if(state.view==='control'&&state.controlUnlocked)$('#view').innerHTML=renderControlView();
+ const phaseTimer=waking?setTimeout(()=>{
+  if(state.controlBusy&&state.controlBusy.startedAt===startedAt&&state.controlBusy.stage===0){
+   state.controlBusy.stage=1;
+   state.controlBusy.title='正在下发指令：'+(ctrlCmdNames[command]||command);
+   if(state.view==='control'&&state.controlUnlocked)$('#view').innerHTML=renderControlView();
+  }
+ },4500):null;
+ let cmdOk=false,cmdStatus=0,cmdReason='',autoWoke=false;
  try{
   const data=await api('/api/control/command',{method:'POST',body:JSON.stringify({car:state.car,command,params})});
-  state.controlLastResult={command,ok:!!data.ok,status:data.status||200,autoWoke:!!data.auto_woke,reason:data.reason||data.message||'',at:when(new Date(),true)};
-  toast((ctrlCmdNames[command]||command)+(data.ok?(data.auto_woke?' 已自动唤醒并执行':' 已执行'):' 失败：'+(data.reason||data.message||'')));
+  cmdOk=!!data.ok;cmdStatus=data.status||200;cmdReason=data.reason||data.message||'';autoWoke=!!data.auto_woke;
+  if(state.controlBusy){
+   state.controlBusy.stage=2;
+   state.controlBusy.title='正在同步最新车辆状态确认到位…';
+   if(state.view==='control'&&state.controlUnlocked)$('#view').innerHTML=renderControlView();
+  }
  }catch(e){
   if(String(e.message||'').includes('控制密码')){state.controlUnlocked=false;state.controlData={unlocked:false};}
-  state.controlLastResult={command,ok:false,status:0,reason:e.message||'',at:when(new Date(),true)};
-  toast(e.message||'控制指令发送失败');
+  cmdOk=false;cmdStatus=0;cmdReason=e.message||'控制指令发送失败';
  }finally{
-  state.controlBusy=null;
+  if(phaseTimer)clearTimeout(phaseTimer);
  }
- if(state.view==='control'){
-  if(state.controlUnlocked)await loadControlView(state.epoch,true);
-  else $('#view').innerHTML=renderControlView();
+ let verifiedText='',verifiedOk=false;
+ if(state.view==='control'&&state.controlUnlocked){
+  try{
+   const refreshed=await api('/api/control/status?'+new URLSearchParams({car:String(state.car)}));
+   state.controlData=refreshed;state.controlUnlocked=!!refreshed.unlocked;
+   if(cmdOk)[verifiedText,verifiedOk]=verifyControlOutcome(command,params,refreshed);
+  }catch{}
  }
+ stopTaskTimer();
+ state.controlBusy=null;
+ state.controlLastResult={command,ok:cmdOk,status:cmdStatus,autoWoke,reason:cmdReason,verifiedText,verifiedOk,justFinished:true,at:when(new Date(),true)};
+ toast((ctrlCmdNames[command]||command)+(cmdOk?(autoWoke?' 已自动唤醒并执行到位':' 已执行到位'):' 失败：'+cmdReason));
+ if(state.view==='control')$('#view').innerHTML=renderControlView();
 }
 const autoExamples=[
  '工作日时，如果汽车停在恒大御景居，并且外面气温很低，则早上7点45开启空调加热到21摄氏度',
@@ -2595,23 +2675,25 @@ function renderAutomationStudio(){
 function renderAutomationView(){
  const d=state.autoData;
  if(!d||!d.unlocked)return renderControlLocked('自动化控制中心已锁定','自动化规则可直接触发控车指令，进入、设计或管理自动化规则前请先验证控制密码。','验证并进入自动化中心','automation');
- const snap=d.snapshot||{},ntfy=d.ntfy||{ntfy_enabled:true,ntfy_url:'http://64.204.27.192/locrianfifth'};
+ const snap=d.snapshot||{},ntfy=d.ntfy||{ntfy_enabled:true,ntfy_url:'http://64.204.27.192/locrianfifth'},atask=state.autoTask,ares=state.autoTaskResult;
  const statusText={active:'运行中',draft_review:'待人工复核',paused:'已暂停'};
+ const isAutoBusy=(kind,id=null)=>atask&&atask.kind===kind&&(id==null||Number(atask.id)===Number(id));
  const rulesHtml=(d.rules||[]).map(row=>{
   const r=row.rule_json||{},sc=r.schedule||{};
   const condPills=(r.conditions||[]).map(c=>`<span class="ctrl-pill">${esc(autoCondLabel(c))}</span>`).join('');
   const actPills=(r.actions||[]).map(a=>`<span class="ctrl-pill is-ok">${esc(autoActSummary(a))}</span>`).join('');
   const wdMap={1:'一',2:'二',3:'三',4:'四',5:'五',6:'六',7:'日'};
   const dTxt=(sc.days||[]).length===7?'每天':((sc.days||[]).join(',')==='1,2,3,4,5'?'工作日':`周${(sc.days||[]).map(x=>wdMap[x]||x).join('·')}`);
+  const testRun=isAutoBusy('test',row.id),togRun=isAutoBusy('toggle',row.id),nowRun=isAutoBusy('runnow',row.id),delRun=isAutoBusy('del',row.id);
   return `<article class="panel auto-rule-card">
    <div class="auto-rule-top">
     <div class="ctrl-banner-title"><strong>${esc(row.name)}</strong><span class="auto-status-tag is-${esc(row.status)}">${esc(statusText[row.status]||row.status)}</span></div>
     <div class="auto-rule-actions">
-     <button type="button" class="button small-button" data-auto-edit="${row.id}">复核编辑</button>
-     <button type="button" class="button small-button" data-auto-test="${row.id}">试运行</button>
-     ${row.status==='active'?`<button type="button" class="button small-button" data-auto-toggle="${row.id}" data-target="paused">暂停</button>`:`<button type="button" class="button small-button" data-auto-toggle="${row.id}" data-target="active">复核启用</button>`}
-     <button type="button" class="button small-button" data-auto-runnow="${row.id}">立即执行</button>
-     <button type="button" class="button small-button" data-auto-del="${row.id}">删除</button>
+     <button type="button" class="button small-button" data-auto-edit="${row.id}" ${atask?'disabled':''}>复核编辑</button>
+     <button type="button" class="button small-button ${testRun?'is-task-busy':''}" data-auto-test="${row.id}" ${atask?'disabled':''}>${testRun?`${ctrlIco('loader','is-sm ctrl-spin')} 试运行中…`:'试运行'}</button>
+     ${row.status==='active'?`<button type="button" class="button small-button ${togRun?'is-task-busy':''}" data-auto-toggle="${row.id}" data-target="paused" ${atask?'disabled':''}>${togRun?`${ctrlIco('loader','is-sm ctrl-spin')} 暂停中…`:'暂停'}</button>`:`<button type="button" class="button small-button ${togRun?'is-task-busy':''}" data-auto-toggle="${row.id}" data-target="active" ${atask?'disabled':''}>${togRun?`${ctrlIco('loader','is-sm ctrl-spin')} 启用中…`:'复核启用'}</button>`}
+     <button type="button" class="button small-button ${nowRun?'is-task-busy':''}" data-auto-runnow="${row.id}" ${atask?'disabled':''}>${nowRun?`${ctrlIco('loader','is-sm ctrl-spin')} 执行中…`:'立即执行'}</button>
+     <button type="button" class="button small-button ${delRun?'is-task-busy':''}" data-auto-del="${row.id}" ${atask?'disabled':''}>${delRun?`${ctrlIco('loader','is-sm ctrl-spin')} 删除中…`:'删除'}</button>
     </div>
    </div>
    <div class="ctrl-pills"><span class="ctrl-pill">${esc(dTxt)} ${esc(sc.start_time||'00:00')}-${esc(sc.end_time||'23:59')}</span>${condPills}${actPills}</div>
@@ -2636,12 +2718,14 @@ function renderAutomationView(){
    <div class="auto-prompt-row">
     <textarea id="auto-prompt-input" placeholder="例如：工作日时，如果汽车停在恒大御景居，并且外面气温很低，则早上7点45开启空调加热到21摄氏度">${esc(state.autoPrompt||'')}</textarea>
     <div class="auto-prompt-btns">
-     <button type="button" class="button primary" id="auto-ai-design" ${state.autoDesigning?'disabled':''}>${state.autoDesigning?'AI 正在设计…':'✦ AI 设计流程'}</button>
-     <button type="button" class="button small-button" id="auto-new-blank">+ 空白可视化规则</button>
+     <button type="button" class="button primary ${state.autoDesigning?'is-task-busy':''}" id="auto-ai-design" ${state.autoDesigning||atask?'disabled':''}>${state.autoDesigning?`${ctrlIco('loader','is-sm ctrl-spin')} AI 正在设计…`:'✦ AI 设计流程'}</button>
+     <button type="button" class="button small-button" id="auto-new-blank" ${atask?'disabled':''}>+ 空白可视化规则</button>
     </div>
    </div>
    <div class="auto-examples">${autoExamples.map((ex,idx)=>`<button type="button" class="auto-ex-btn" data-auto-example="${idx}">${esc(ex)}</button>`).join('')}</div>
   </section>
+  ${atask?renderTaskBanner(atask):''}
+  ${ares?`<div class="auto-task-result ${ares.ok?'is-ok':'is-err'} task-flash"><div class="task-banner-head"><span class="ctrl-result-main">${ctrlIco(ares.ok?'check':'x')} <strong>${esc(ares.title)}</strong> · ${esc(ares.summary)}</span><small>${esc(ares.at||'')}</small></div>${ares.actions?.length?`<div class="auto-task-actions">${ares.actions.map(a=>`<span class="ctrl-status-tag ${a.ok?'is-ok':'is-err'}">${ctrlIco(a.ok?'check':'x','is-sm')} ${esc(ctrlCmdNames[a.command]||a.command)}${a.reason?' · '+esc(a.reason):''}</span>`).join('')}</div>`:''}</div>`:''}
   ${renderAutomationStudio()}
   <section class="panel auto-notify-card">
    <div class="auto-comp-head">
@@ -2679,20 +2763,37 @@ function handleAutoError(err){
  }
  toast(err?.message||'操作失败');
 }
+async function runAutoTask(kind,id,title,steps,fn){
+ const startedAt=Date.now();
+ state.autoTask={kind,id,title,stage:0,startedAt,steps};
+ startTaskTimer(startedAt);
+ if(state.view==='automation')$('#view').innerHTML=renderAutomationView();
+ try{return await fn(s=>{if(state.autoTask&&state.autoTask.startedAt===startedAt){state.autoTask.stage=s;if(state.view==='automation')$('#view').innerHTML=renderAutomationView();}});}
+ finally{stopTaskTimer();state.autoTask=null;}
+}
 async function saveOrApproveAutomation(targetStatus){
  if(!state.autoDraft)return;
  if(targetStatus==='active'&&!state.autoData?.unlocked){
   const ok=await ensureControlUnlockModal();
   if(!ok)return;
  }
+ const ruleName=state.autoDraft.name||'自动化规则';
  try{
-  const res=await api('/api/automation/save',{method:'POST',body:JSON.stringify({
-   car:state.car,id:state.autoDraftId,prompt:state.autoPrompt,designer:state.autoDesigner||'manual',status:targetStatus,rule:state.autoDraft
-  })});
-  toast(targetStatus==='active'?'复核通过，自动化规则已启用':'已暂存为待人工复核草稿');
-  state.autoDraft=null;state.autoDraftId=null;state.autoDryRun=null;
-  await loadAutomationView(state.epoch,true);
- }catch(e){handleAutoError(e);}
+  await runAutoTask('save',state.autoDraftId,(targetStatus==='active'?'正在复核并启用：':'正在保存草稿：')+ruleName,['校验规则结构','写入自动化配置','刷新规则列表'],async setStage=>{
+   const res=await api('/api/automation/save',{method:'POST',body:JSON.stringify({
+    car:state.car,id:state.autoDraftId,prompt:state.autoPrompt,designer:state.autoDesigner||'manual',status:targetStatus,rule:state.autoDraft
+   })});
+   setStage(2);
+   state.autoTaskResult={ok:true,title:ruleName,summary:targetStatus==='active'?'已复核通过并启用':'已保存为待人工复核草稿',actions:[],at:when(new Date(),true)};
+   toast(targetStatus==='active'?'复核通过，自动化规则已启用':'已暂存为待人工复核草稿');
+   state.autoDraft=null;state.autoDraftId=null;state.autoDryRun=null;
+   await loadAutomationView(state.epoch,true);
+  });
+ }catch(e){
+  state.autoTaskResult={ok:false,title:ruleName,summary:e.message||'保存失败',actions:[],at:when(new Date(),true)};
+  handleAutoError(e);
+  if(state.view==='automation')$('#view').innerHTML=renderAutomationView();
+ }
 }
 async function loadAssistantView(epoch,quiet=false){
  $('#refresh-button').disabled=true;$('#refresh-status').textContent='正在读取 AI 助手…';
@@ -2754,30 +2855,32 @@ async function sendChat(text){
 document.addEventListener('click',async e=>{
  const ref=e.target.closest('button[data-ai-refresh]');
  if(ref){
-  const scope=ref.dataset.aiRefresh;ref.disabled=true;const prev=ref.textContent;ref.textContent='生成中…';
-  try{
-   const data=await fetchAi('/api/ai/insight',{method:'POST',body:JSON.stringify({car:state.car,scope,force:true})});
-   if(data.quota_exceeded){
-    toast(`${data.quota?.reason||'OpenRouter 暂时不可用'} · ${quotaMeta(data.quota)||'请稍后重试'}`);
-    const card=ref.closest('[data-ai-card]');
-    if(card){const h=card.querySelector('.ai-body')||card.querySelector('.ai-quota-warn')||card.querySelector('.muted');if(h)h.outerHTML=quotaBanner(data.quota);}
-   }else if(data.insight){
-    const card=ref.closest('[data-ai-card]');
-    const title=card?.querySelector('h2')?.textContent||'AI 分析';
-    if(card)card.outerHTML=renderAiCard(scope,title,data.insight,data.quota,card.classList.contains('is-compact'));
-   }
-  }catch(err){toast(err.message);}
-  finally{ref.disabled=false;ref.textContent=prev;}
+  const scope=ref.dataset.aiRefresh;
+  await withBtnBusy(ref,`${ctrlIco('loader','is-sm ctrl-spin')} 生成中…`,async()=>{
+   try{
+    const data=await fetchAi('/api/ai/insight',{method:'POST',body:JSON.stringify({car:state.car,scope,force:true})});
+    if(data.quota_exceeded){
+     toast(`${data.quota?.reason||'OpenRouter 暂时不可用'} · ${quotaMeta(data.quota)||'请稍后重试'}`);
+     const card=ref.closest('[data-ai-card]');
+     if(card){const h=card.querySelector('.ai-body')||card.querySelector('.ai-quota-warn')||card.querySelector('.muted');if(h)h.outerHTML=quotaBanner(data.quota);}
+    }else if(data.insight){
+     const card=ref.closest('[data-ai-card]');
+     const title=card?.querySelector('h2')?.textContent||'AI 分析';
+     if(card)card.outerHTML=renderAiCard(scope,title,data.insight,data.quota,card.classList.contains('is-compact'));
+    }
+   }catch(err){toast(err.message);}
+  });
   return;
  }
  if(e.target.closest('#ai-refresh-all')){
-  const btn=e.target.closest('#ai-refresh-all');btn.disabled=true;btn.textContent='刷新中…';
-  try{
-   const data=await fetchAi('/api/ai/insight',{method:'POST',body:JSON.stringify({car:state.car,scope:'all',force:true})});
-   if(data.quota_exceeded)toast(`${data.quota?.reason||'OpenRouter 暂时不可用'} · ${quotaMeta(data.quota)||'请稍后重试'}`);
-   await loadAssistantView(state.epoch,true);
-  }catch(err){toast(err.message);}
-  finally{btn.disabled=false;btn.textContent='刷新全部分析';}
+  const btn=e.target.closest('#ai-refresh-all');
+  await withBtnBusy(btn,`${ctrlIco('loader','is-sm ctrl-spin')} 刷新中…`,async()=>{
+   try{
+    const data=await fetchAi('/api/ai/insight',{method:'POST',body:JSON.stringify({car:state.car,scope:'all',force:true})});
+    if(data.quota_exceeded)toast(`${data.quota?.reason||'OpenRouter 暂时不可用'} · ${quotaMeta(data.quota)||'请稍后重试'}`);
+    await loadAssistantView(state.epoch,true);
+   }catch(err){toast(err.message);}
+  });
   return;
  }
  const chip=e.target.closest('button[data-chat-prompt]');
@@ -2828,7 +2931,7 @@ document.addEventListener('click',async e=>{
   const f=autoSeatBtn.closest('form'),pos=Number(f?.querySelector('[name="auto_seat_position"]')?.value||1);
   sendVehicleControl('remote_auto_seat_climate_request',{auto_seat_position:pos,auto_climate_on:autoSeatBtn.dataset.ctrlAutoseat==='on'});return;
  }
- if(e.target.closest('#ctrl-refresh')){loadControlView(state.epoch,true);return;}
+ if(e.target.closest('#ctrl-refresh')){await withBtnBusy(e.target.closest('#ctrl-refresh'),`${ctrlIco('loader','is-sm ctrl-spin')} 刷新中…`,()=>loadControlView(state.epoch,true));return;}
  if(e.target.closest('#ctrl-lock-now')||e.target.closest('#auto-lock-now')){
   api('/api/control/lock',{method:'POST',body:'{}'}).then(()=>{
    state.controlUnlocked=false;state.controlData={unlocked:false};state.autoData={unlocked:false};
@@ -2838,21 +2941,21 @@ document.addEventListener('click',async e=>{
   }).catch(err=>toast(err.message));return;
  }
  if(e.target.closest('#ctrl-oauth-start')){
-  const btn=e.target.closest('#ctrl-oauth-start');btn.disabled=true;
-  api('/api/control/oauth-start',{method:'POST',body:'{}'}).then(d=>{
+  const btn=e.target.closest('#ctrl-oauth-start');
+  await withBtnBusy(btn,`${ctrlIco('loader','is-sm ctrl-spin')} 生成授权链接…`,()=>api('/api/control/oauth-start',{method:'POST',body:'{}'}).then(d=>{
    state.controlOAuthState=d.state||'';state.controlOAuthUrl=d.url||'';
    if(d.url)window.open(d.url,'_blank','noopener');
    const ex=$('#ctrl-oauth-exchange');if(ex)ex.hidden=false;
    toast('已打开 Tesla 官方授权页，完成授权后请点击同步令牌');
-  }).catch(err=>toast(err.message)).finally(()=>{btn.disabled=false;});return;
+  }).catch(err=>toast(err.message)));return;
  }
  if(e.target.closest('#ctrl-oauth-exchange')){
-  const btn=e.target.closest('#ctrl-oauth-exchange');btn.disabled=true;
-  api('/api/control/oauth-exchange',{method:'POST',body:JSON.stringify({state:state.controlOAuthState})}).then(d=>{
+  const btn=e.target.closest('#ctrl-oauth-exchange');
+  await withBtnBusy(btn,`${ctrlIco('loader','is-sm ctrl-spin')} 同步令牌中…`,()=>api('/api/control/oauth-exchange',{method:'POST',body:JSON.stringify({state:state.controlOAuthState})}).then(d=>{
    if(d.has_vehicle_cmds&&d.has_charging_cmds)toast('控车授权同步成功');
    else toast('已同步令牌，但仍缺少控车权限，请在 Tesla 授权页勾选全部控制权限');
    state.controlOAuthState='';loadControlView(state.epoch,true);
-  }).catch(err=>toast(err.message)).finally(()=>{btn.disabled=false;});return;
+  }).catch(err=>toast(err.message)));return;
  }
  if(e.target.closest('button[data-model-demo]')){toggleModel2dDemo(e.target.closest('button[data-model-demo]'));return;}
  if(e.target.closest('button[data-model-labels]')){state.hide2dLabels=!state.hide2dLabels;const st=$('#model3-stage'),btn=e.target.closest('button[data-model-labels]');if(st)st.classList.toggle('hide-labels',state.hide2dLabels);if(btn){btn.classList.toggle('is-active',!state.hide2dLabels);btn.textContent=state.hide2dLabels?'标注关':'标注开';}return;}
@@ -2890,11 +2993,20 @@ document.addEventListener('click',async e=>{
   if(e.target.closest('#auto-ai-design')){
    const txt=($('#auto-prompt-input')?.value||'').trim();
    if(!txt){toast('请先输入你想让 AI 设计的自动化需求');return;}
-   state.autoPrompt=txt;state.autoDesigning=true;$('#view').innerHTML=renderAutomationView();
-   api('/api/automation/design',{method:'POST',body:JSON.stringify({car:state.car,prompt:txt})}).then(d=>{
-    state.autoDraft=d.rule;state.autoDraftId=null;state.autoDesigner=d.designer;state.autoModel=d.model;state.autoDryRun=d.evaluation;
-    toast('AI 已设计好规则草案，请人工复核确认');
-   }).catch(handleAutoError).finally(()=>{state.autoDesigning=false;$('#view').innerHTML=renderAutomationView();});return;
+   state.autoPrompt=txt;state.autoDesigning=true;
+   try{
+    await runAutoTask('ai_design',null,'正在由 AI 解析并生成自动化工作流',['解析语义条件','匹配地点与车况','生成试运行草案'],async setStage=>{
+     const d=await api('/api/automation/design',{method:'POST',body:JSON.stringify({car:state.car,prompt:txt})});
+     setStage(2);
+     state.autoDraft=d.rule;state.autoDraftId=null;state.autoDesigner=d.designer;state.autoModel=d.model;state.autoDryRun=d.evaluation;
+     state.autoTaskResult={ok:true,title:d.rule?.name||'AI 自动化草案',summary:'已生成规则草案并完成试运行校验，请人工复核后启用',actions:[],at:when(new Date(),true)};
+     toast('AI 已设计好规则草案，请人工复核确认');
+    });
+   }catch(err){
+    state.autoTaskResult={ok:false,title:'AI 设计流程',summary:err.message||'生成失败',actions:[],at:when(new Date(),true)};
+    handleAutoError(err);
+   }finally{state.autoDesigning=false;if(state.view==='automation')$('#view').innerHTML=renderAutomationView();}
+   return;
   }
   if(e.target.closest('#auto-new-blank')){state.autoDraft=defaultAutoDraft();state.autoDraftId=null;state.autoDesigner='manual';state.autoModel='手动设计';state.autoDryRun=null;$('#view').innerHTML=renderAutomationView();return;}
   if(e.target.closest('#auto-cancel-draft')){state.autoDraft=null;state.autoDraftId=null;state.autoDryRun=null;$('#view').innerHTML=renderAutomationView();return;}
@@ -2922,10 +3034,10 @@ document.addEventListener('click',async e=>{
   if(resLoc&&state.autoDraft){
    const idx=Number(resLoc.dataset.autoResolve),c=state.autoDraft.conditions[idx];
    if(!c?.name){toast('请先填写地点名称');return;}
-   api('/api/automation/resolve-place',{method:'POST',body:JSON.stringify({car:state.car,name:c.name})}).then(res=>{
+   await withBtnBusy(resLoc,`${ctrlIco('loader','is-sm ctrl-spin')} 检索中…`,()=>api('/api/automation/resolve-place',{method:'POST',body:JSON.stringify({car:state.car,name:c.name})}).then(res=>{
     Object.assign(c,res.location||{});$('#view').innerHTML=renderAutomationView();
     toast(res.location?.lat!=null?'地点坐标检索成功':'未能在高德检索到精确坐标，可点击用当前车位置');
-   }).catch(handleAutoError);return;
+   }).catch(handleAutoError));return;
   }
   const useCar=e.target.closest('[data-auto-usecar]');
   if(useCar&&state.autoDraft){
@@ -2938,50 +3050,88 @@ document.addEventListener('click',async e=>{
   const delA=e.target.closest('[data-auto-del-act]');
   if(delA&&state.autoDraft){if(state.autoDraft.actions.length>1){state.autoDraft.actions.splice(Number(delA.dataset.autoDelAct),1);$('#view').innerHTML=renderAutomationView();}else toast('至少保留一个执行动作');return;}
   if(e.target.closest('#auto-dryrun-btn')&&state.autoDraft){
-   api('/api/automation/dry-run',{method:'POST',body:JSON.stringify({car:state.car,rule:state.autoDraft})}).then(res=>{
+   const btn=e.target.closest('#auto-dryrun-btn');
+   await withBtnBusy(btn,`${ctrlIco('loader','is-sm ctrl-spin')} 模拟校验中…`,()=>api('/api/automation/dry-run',{method:'POST',body:JSON.stringify({car:state.car,rule:state.autoDraft})}).then(res=>{
     state.autoDryRun=res.evaluation;$('#view').innerHTML=renderAutomationView();
-   }).catch(handleAutoError);return;
+    toast(res.evaluation?.matched?'试运行：全部条件已满足':'试运行：当前暂不满足触发条件');
+   }).catch(handleAutoError));return;
   }
   if(e.target.closest('#auto-save-draft')){saveOrApproveAutomation('draft_review');return;}
   if(e.target.closest('#auto-approve-btn')){saveOrApproveAutomation('active');return;}
   const ed=e.target.closest('[data-auto-edit]');
   if(ed){const row=(state.autoData?.rules||[]).find(r=>r.id===Number(ed.dataset.autoEdit));if(row){state.autoDraft=JSON.parse(JSON.stringify(row.rule_json));state.autoDraftId=row.id;state.autoPrompt=row.prompt||'';state.autoModel=row.designer||'';state.autoDryRun=null;$('#view').innerHTML=renderAutomationView();}return;}
   const tst=e.target.closest('[data-auto-test]');
-  if(tst){api('/api/automation/dry-run',{method:'POST',body:JSON.stringify({car:state.car,id:Number(tst.dataset.autoTest)})}).then(res=>{toast(res.evaluation?.matched?'试运行：全部条件已满足':'试运行：当前暂不满足触发条件');loadAutomationView(state.epoch,true);}).catch(handleAutoError);return;}
+  if(tst){
+   const id=Number(tst.dataset.autoTest),row=(state.autoData?.rules||[]).find(r=>r.id===id);
+   try{
+    await runAutoTask('test',id,'正在试运行校验：'+(row?.name||`#${id}`),['读取实时车况','逐项评估条件','记录试运行日志'],async setStage=>{
+     const res=await api('/api/automation/dry-run',{method:'POST',body:JSON.stringify({car:state.car,id})});
+     setStage(2);
+     const passed=!!res.evaluation?.matched;
+     state.autoTaskResult={ok:passed,title:row?.name||`#${id}`,summary:passed?'试运行通过：全部触发条件已满足':'试运行完成：当前暂不满足触发条件',actions:[],at:when(new Date(),true)};
+     toast(passed?'试运行：全部条件已满足':'试运行：当前暂不满足触发条件');
+     await loadAutomationView(state.epoch,true);
+    });
+   }catch(err){handleAutoError(err);if(state.view==='automation')$('#view').innerHTML=renderAutomationView();}
+   return;
+  }
   const tog=e.target.closest('[data-auto-toggle]');
   if(tog){
-   const id=Number(tog.dataset.autoToggle),target=tog.dataset.target;
-   (async()=>{
+   const id=Number(tog.dataset.autoToggle),target=tog.dataset.target,row=(state.autoData?.rules||[]).find(r=>r.id===id);
+   try{
     if(target==='active'&&!state.autoData?.unlocked){const ok=await ensureControlUnlockModal();if(!ok)return;}
-    await api('/api/automation/status',{method:'POST',body:JSON.stringify({car:state.car,id,status:target})});
-    toast(target==='active'?'自动化规则已启用':'自动化规则已暂停');loadAutomationView(state.epoch,true);
-   })().catch(handleAutoError);return;
+    await runAutoTask('toggle',id,(target==='active'?'正在启用规则：':'正在暂停规则：')+(row?.name||`#${id}`),['更新规则状态','刷新规则列表'],async setStage=>{
+     await api('/api/automation/status',{method:'POST',body:JSON.stringify({car:state.car,id,status:target})});
+     setStage(1);
+     state.autoTaskResult={ok:true,title:row?.name||`#${id}`,summary:target==='active'?'自动化规则已启用':'自动化规则已暂停',actions:[],at:when(new Date(),true)};
+     toast(target==='active'?'自动化规则已启用':'自动化规则已暂停');
+     await loadAutomationView(state.epoch,true);
+    });
+   }catch(err){handleAutoError(err);if(state.view==='automation')$('#view').innerHTML=renderAutomationView();}
+   return;
   }
   const rnow=e.target.closest('[data-auto-runnow]');
   if(rnow){
-   const id=Number(rnow.dataset.autoRunnow);
-   (async()=>{
+   const id=Number(rnow.dataset.autoRunnow),row=(state.autoData?.rules||[]).find(r=>r.id===id);
+   try{
     if(!state.autoData?.unlocked){const ok=await ensureControlUnlockModal();if(!ok)return;}
-    const res=await api('/api/automation/run',{method:'POST',body:JSON.stringify({car:state.car,id,force:true})});
-    toast(res.ok?'自动化动作已全部执行':'部分动作未执行成功，请查看下方日志');loadAutomationView(state.epoch,true);
-   })().catch(handleAutoError);return;
+    await runAutoTask('runnow',id,'正在执行自动化规则：'+(row?.name||`#${id}`),['检查并唤醒车辆','依次下发控车动作','推送通知并刷新日志'],async setStage=>{
+     const res=await api('/api/automation/run',{method:'POST',body:JSON.stringify({car:state.car,id,force:true})});
+     setStage(2);
+     state.autoTaskResult={ok:!!res.ok,title:row?.name||`#${id}`,summary:res.ok?'自动化动作已全部执行到位':'部分或全部动作未执行成功，请核对明细',actions:res.actions||[],at:when(new Date(),true)};
+     toast(res.ok?'自动化动作已全部执行到位':'部分动作未执行成功，请查看下方日志');
+     await loadAutomationView(state.epoch,true);
+    });
+   }catch(err){
+    state.autoTaskResult={ok:false,title:row?.name||`#${id}`,summary:err.message||'执行失败',actions:[],at:when(new Date(),true)};
+    handleAutoError(err);
+    if(state.view==='automation')$('#view').innerHTML=renderAutomationView();
+   }
+   return;
   }
   const delR=e.target.closest('[data-auto-del]');
   if(delR){
-   const id=Number(delR.dataset.autoDel);
-   (async()=>{
+   const id=Number(delR.dataset.autoDel),row=(state.autoData?.rules||[]).find(r=>r.id===id);
+   try{
     if(!state.autoData?.unlocked){const ok=await ensureControlUnlockModal();if(!ok)return;}
-    await api('/api/automation/delete',{method:'POST',body:JSON.stringify({car:state.car,id})});
-    toast('已删除自动化规则');loadAutomationView(state.epoch,true);
-   })().catch(handleAutoError);return;
+    await runAutoTask('del',id,'正在删除自动化规则：'+(row?.name||`#${id}`),['移除规则记录','刷新列表'],async setStage=>{
+     await api('/api/automation/delete',{method:'POST',body:JSON.stringify({car:state.car,id})});
+     setStage(1);
+     state.autoTaskResult={ok:true,title:row?.name||`#${id}`,summary:'已删除该自动化规则',actions:[],at:when(new Date(),true)};
+     toast('已删除自动化规则');
+     await loadAutomationView(state.epoch,true);
+    });
+   }catch(err){handleAutoError(err);if(state.view==='automation')$('#view').innerHTML=renderAutomationView();}
+   return;
   }
   if(e.target.closest('#auto-ntfy-save')){
+   const btn=e.target.closest('#auto-ntfy-save');
    const ntfy_url=($('#auto-ntfy-url')?.value||'').trim(),ntfy_enabled=!!$('#auto-ntfy-enabled')?.checked;
-   api('/api/automation/notify-save',{method:'POST',body:JSON.stringify({car:state.car,ntfy_url,ntfy_enabled})}).then(res=>{
+   await withBtnBusy(btn,`${ctrlIco('loader','is-sm ctrl-spin')} 保存中…`,()=>api('/api/automation/notify-save',{method:'POST',body:JSON.stringify({car:state.car,ntfy_url,ntfy_enabled})}).then(res=>{
     if(state.autoData)state.autoData.ntfy=res.ntfy;
     state.autoNtfyResult={ok:true,message:'ntfy 通知配置已保存',url:res.ntfy?.ntfy_url||ntfy_url,at:when(new Date(),true)};
     $('#view').innerHTML=renderAutomationView();toast('ntfy 通知配置已保存');
-   }).catch(handleAutoError);return;
+   }).catch(handleAutoError));return;
   }
   if(e.target.closest('#auto-ntfy-test')){
    const ntfy_url=($('#auto-ntfy-url')?.value||'').trim();
