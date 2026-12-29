@@ -2124,7 +2124,7 @@ function renderTaskBanner(task){
   const ico=i<idx?ctrlIco('check','is-sm'):(i===idx?ctrlIco('loader','is-sm ctrl-spin'):ctrlIco('clock','is-sm'));
   return `<span class="task-step-pill ${cls}">${ico}<span>${esc(s)}</span></span>`;
  }).join('');
- return `<div class="task-banner" role="status" aria-live="polite"><div class="task-banner-head"><span class="task-banner-title">${ctrlIco('loader','ctrl-spin')}<span>${esc(task.title||task.label||'任务执行中')}</span></span><span class="task-elapsed-pill">已耗时 <span class="task-elapsed-sec">${sec}s</span></span></div><div class="task-progress-track"><div class="task-progress-fill" style="width:${Math.min(96,Math.max(18,pct))}%"></div></div>${stepHtml?`<div class="task-steps">${stepHtml}</div>`:''}</div>`;
+ return `<div class="task-banner" role="status" aria-live="polite"><div class="task-banner-head"><span class="task-banner-title">${ctrlIco('loader','ctrl-spin')}<span>${esc(task.title||task.label||'任务执行中')}</span></span><span class="task-elapsed-pill">已耗时 <span class="task-elapsed-sec">${sec}s</span></span></div><div class="task-progress-track"><div class="task-progress-fill" style="width:${Math.min(96,Math.max(18,pct))}%"></div></div>${task.subtext?`<div class="task-banner-sub">${esc(task.subtext)}</div>`:''}${stepHtml?`<div class="task-steps">${stepHtml}</div>`:''}</div>`;
 }
 async function withBtnBusy(btn,busyHtml,fn){
  if(!btn)return fn();
@@ -2137,19 +2137,276 @@ async function withBtnBusy(btn,busyHtml,fn){
   if(btn.isConnected){btn.disabled=was;btn.innerHTML=prev;}
  }
 }
-function verifyControlOutcome(command,params,refreshed){
- const t=refreshed?.telemetry||{},st=refreshed?.state?.state||'';
- if(command==='wake_up')return st==='online'?['已确认车辆在线',true]:['已唤醒，等待上线同步',false];
- if(command==='door_lock')return t.locked===true?['已确认车门已落锁',true]:['指令已回执，等待遥测确认',false];
- if(command==='door_unlock')return t.locked===false?['已确认车门已解锁',true]:['指令已回执，等待遥测确认',false];
- if(command==='auto_conditioning_start')return t.hvac_on===true?['已确认空调已开启',true]:['指令已回执，等待遥测确认',false];
- if(command==='auto_conditioning_stop')return t.hvac_on===false?['已确认空调已关闭',true]:['指令已回执，等待遥测确认',false];
- if(command==='set_sentry_mode')return t.sentry_mode===Boolean(params?.on)?(params?.on?['已确认哨兵开启',true]:['已确认哨兵关闭',true]):['指令已回执，等待遥测确认',false];
- if(command==='charge_port_door_open')return t.charge_port_open===true?['已确认充电口已打开',true]:['指令已回执，等待遥测确认',false];
- if(command==='charge_port_door_close')return t.charge_port_open===false?['已确认充电口已关闭',true]:['指令已回执，等待遥测确认',false];
- if(command==='set_charge_limit'&&params?.percent!=null)return Number(t.charge_limit_soc)===Number(params.percent)?['已确认上限同步',true]:['指令已回执，等待遥测确认',false];
- if(command==='set_temps'&&params?.driver_temp!=null)return Math.abs(Number(t.driver_temp)-Number(params.driver_temp))<0.1?['已确认温度同步',true]:['指令已回执，等待遥测确认',false];
- return ['车辆网关已回执执行',true];
+function controlExpectSpec(command,params={}){
+ const p=params||{};
+ const onOff=(b,onTxt='开启',offTxt='关闭')=>b===true?onTxt:(b===false?offTxt:'未知');
+ const modeMap={off:'关闭',on:'保持空调',dog:'宠物模式',camp:'露营模式'};
+ const copMap={Off:'关闭',On:'开启（制冷）',NoAC:'仅风扇通风'};
+ const copTempMap={0:'Low',1:'Medium',2:'High'};
+ const seatNames={0:'主驾',1:'副驾',2:'后排左',4:'后排中',5:'后排右'};
+ const srcName=s=>s==='fleet_telemetry'?'Fleet Telemetry 实时推送':(s==='vehicle_data'?'Tesla API 主动拉取':'车端状态');
+ const build=(mode,expectedText,readFn)=>({mode,expectedText,readFn});
+ const pack=(matched,meta,actualText,fallbackSource='vehicle_data',fallbackAt=null)=>({
+  matched,
+  source:meta?.source||fallbackSource,
+  sourceLabel:srcName(meta?.source||fallbackSource),
+  returnedAt:meta?.at||fallbackAt||null,
+  raw:meta?.raw,
+  actualText
+ });
+
+ if(command==='wake_up'){
+  return build('streamed','车辆进入在线状态 (online)',ref=>{
+   const st=ref?.state?.state||'unknown',at=ref?.state?.start_date||null;
+   return pack(st==='online',{source:'vehicle',at},`在线状态：${stateNames[st]||st}`,'vehicle',at);
+  });
+ }
+ if(command==='door_lock'||command==='door_unlock'){
+  const want=command==='door_lock';
+  return build('streamed',want?'车门已落锁':'车门已解锁',ref=>{
+   const m=ref?.telemetry?.field_meta?.locked,v=m?.val??ref?.telemetry?.locked;
+   return pack(v===want,m,`车门：${onOff(v,'已落锁','未锁车')}`);
+  });
+ }
+ if(command==='set_sentry_mode'){
+  const want=Boolean(p.on);
+  return build('streamed',want?'哨兵模式开启':'哨兵模式关闭',ref=>{
+   const m=ref?.telemetry?.field_meta?.sentry_mode,v=m?.val??ref?.telemetry?.sentry_mode;
+   const rawTxt=m?.raw!=null?` (${m.raw})`:'';
+   return pack(v===want,m,`哨兵：${onOff(v,'开启','关闭')}${rawTxt}`);
+  });
+ }
+ if(command==='auto_conditioning_start'||command==='auto_conditioning_stop'){
+  const want=command==='auto_conditioning_start';
+  return build('streamed',want?'空调开启运行':'空调关闭',ref=>{
+   const m=ref?.telemetry?.field_meta?.hvac_on,v=m?.val??ref?.telemetry?.hvac_on;
+   const rawTxt=m?.raw!=null?` (${m.raw})`:'';
+   return pack(v===want,m,`空调：${onOff(v,'运行中','已关闭')}${rawTxt}`);
+  });
+ }
+ if(command==='charge_port_door_open'||command==='charge_port_door_close'){
+  const want=command==='charge_port_door_open';
+  return build('streamed',want?'充电口盖打开':'充电口盖关闭',ref=>{
+   const m=ref?.telemetry?.field_meta?.charge_port_open,v=m?.val??ref?.telemetry?.charge_port_open;
+   return pack(v===want,m,`充电口：${onOff(v,'已打开','已关闭')}`);
+  });
+ }
+ if(command==='set_charge_limit'&&p.percent!=null){
+  const want=Number(p.percent);
+  return build('streamed',`充电上限 ${want}%`,ref=>{
+   const m=ref?.telemetry?.field_meta?.charge_limit_soc,v=m?.val??ref?.telemetry?.charge_limit_soc;
+   return pack(v!=null&&Number(v)===want,m,v!=null?`充电上限：${v}%`:'未读取到充电上限');
+  });
+ }
+ if(command==='set_charging_amps'&&p.charging_amps!=null){
+  const want=Number(p.charging_amps);
+  return build('streamed',`充电电流 ${want} A`,ref=>{
+   const m=ref?.telemetry?.field_meta?.charge_amps,v=m?.val??ref?.telemetry?.charge_amps;
+   return pack(v!=null&&Number(v)===want,m,v!=null?`目标/实际电流：${v} A`:'未读取到充电电流');
+  });
+ }
+ if(command==='charge_start'||command==='charge_stop'){
+  const wantStart=command==='charge_start';
+  return build('streamed',wantStart?'开始充电':'停止充电',ref=>{
+   const m=ref?.telemetry?.field_meta?.charge_state,v=String((m?.val??ref?.telemetry?.charge_state)||'');
+   const ok=wantStart?['Charging','Starting'].includes(v):(v!==''&&v!=='Charging');
+   return pack(ok,m,`充电状态：${v||'未知'}`);
+  });
+ }
+ if(command==='actuate_trunk'){
+  const isFront=p.which_trunk==='front';
+  return build('streamed',isFront?'前备箱动作':'后备箱动作',ref=>{
+   const m=isFront?ref?.telemetry?.field_meta?.trunk_front:ref?.telemetry?.field_meta?.trunk_rear;
+   const v=m?.val??(isFront?ref?.telemetry?.doors?.ft:ref?.telemetry?.doors?.rt);
+   return pack(v!==undefined&&v!==null,m,`${isFront?'前备箱':'后备箱'}：${onOff(v,'开启','关闭')}`);
+  });
+ }
+ if(command==='set_preconditioning_max'){
+  const want=Boolean(p.on);
+  return build('streamed',want?'最大除霜预热开启':'最大除霜关闭',ref=>{
+   const m=ref?.telemetry?.field_meta?.defrost_mode,pm=ref?.telemetry?.field_meta?.preconditioning;
+   const on=(m?.val!=null?Number(m.val)>0:null)??pm?.val;
+   return pack(on===want,(m?.at?m:pm),`除霜/预热：${onOff(on,'开启','关闭')}`);
+  });
+ }
+ if(command==='set_temps'&&p.driver_temp!=null){
+  const wd=Number(p.driver_temp),wp=Number(p.passenger_temp??p.driver_temp);
+  return build('sync',`主驾 ${wd}°C / 副驾 ${wp}°C`,ref=>{
+   const m=ref?.telemetry?.field_meta?.driver_temp,pm=ref?.telemetry?.field_meta?.passenger_temp;
+   const dv=m?.val??ref?.telemetry?.driver_temp,pv=pm?.val??ref?.telemetry?.passenger_temp;
+   const ok=dv!=null&&Math.abs(Number(dv)-wd)<0.2&&(pv==null||Math.abs(Number(pv)-wp)<0.2);
+   return pack(ok,m,(dv!=null||pv!=null)?`主驾 ${dv??'—'}°C / 副驾 ${pv??'—'}°C`:'未读取到温度');
+  });
+ }
+ if(command==='set_climate_keeper_mode'){
+  const map={0:'off',1:'on',2:'dog',3:'camp'},want=map[Number(p.climate_keeper_mode)]||'off';
+  return build('sync',`空调模式：${modeMap[want]||want}`,ref=>{
+   const m=ref?.telemetry?.field_meta?.climate_keeper,v=String((m?.val??ref?.telemetry?.climate_keeper_mode)||'').toLowerCase();
+   return pack(v===want,m,`当前模式：${modeMap[v]||v||'未知'}`);
+  });
+ }
+ if(command==='remote_seat_heater_request'){
+  const id=Number(p.heater||0),lv=Number(p.level||0);
+  return build('sync',`${seatNames[id]||'座椅'}加热 ${lv} 档`,ref=>{
+   const m=ref?.telemetry?.field_meta?.['seat_'+id],v=m?.val;
+   return pack(v!=null&&Number(v)===lv,m,v!=null?`${seatNames[id]||'座椅'}加热：${v} 档`:'未读取到座椅档位');
+  });
+ }
+ if(command==='remote_seat_cooler_request'){
+  const pos=Number(p.seat_position||1),lv=Number(p.seat_cooler_level||0),nm=pos===1?'主驾':'副驾';
+  return build('sync',`${nm}通风 ${lv} 档`,ref=>{
+   const m=ref?.telemetry?.field_meta?.['fan_'+pos],v=m?.val;
+   return pack(v!=null&&Number(v)===lv,m,v!=null?`${nm}通风：${v} 档`:'未读取到通风档位');
+  });
+ }
+ if(command==='remote_auto_seat_climate_request'){
+  const pos=Number(p.auto_seat_position||1),want=Boolean(p.auto_climate_on),nm=pos===1?'主驾':'副驾';
+  return build('sync',`${nm}自动座椅${want?'开启':'关闭'}`,ref=>{
+   const m=ref?.telemetry?.field_meta?.['auto_seat_'+pos],v=m?.val;
+   return pack(v===want,m,`${nm}自动座椅：${onOff(v)}`);
+  });
+ }
+ if(command==='remote_steering_wheel_heater_request'){
+  const want=Boolean(p.on);
+  return build('sync',`方向盘加热${want?'开启':'关闭'}`,ref=>{
+   const m=ref?.telemetry?.field_meta?.wheel_heater,v=m?.val;
+   return pack(v===want,m,`方向盘加热：${onOff(v)}`);
+  });
+ }
+ if(command==='remote_steering_wheel_heat_level_request'){
+  const lv=Number(p.level||0);
+  return build('sync',`方向盘加热 ${lv} 档`,ref=>{
+   const m=ref?.telemetry?.field_meta?.wheel_heat_level,v=m?.val;
+   return pack(v!=null&&Number(v)===lv,m,v!=null?`方向盘加热：${v} 档`:'未读取到档位');
+  });
+ }
+ if(command==='set_cabin_overheat_protection'){
+  const want=!p.on?'Off':(p.fan_only?'NoAC':'On');
+  return build('sync',`过热保护：${copMap[want]}`,ref=>{
+   const m=ref?.telemetry?.field_meta?.cop,v=String(m?.val||'');
+   return pack(v===want,m,`过热保护：${copMap[v]||v||'未知'}`);
+  });
+ }
+ if(command==='set_cop_temp'){
+  const want=copTempMap[Number(p.cop_temp)]||'Medium';
+  return build('sync',`过热触发阈值：${want}`,ref=>{
+   const m=ref?.telemetry?.field_meta?.cop_temp,v=String(m?.val||'');
+   return pack(v.toLowerCase()===want.toLowerCase(),m,`过热阈值：${v||'未知'}`);
+  });
+ }
+ if(command==='set_bioweapon_mode'){
+  const want=Boolean(p.on);
+  return build('sync',`生化防御模式${want?'开启':'关闭'}`,ref=>{
+   const m=ref?.telemetry?.field_meta?.bioweapon,v=m?.val;
+   return pack(v===want,m,`生化模式：${onOff(v)}`);
+  });
+ }
+ if(command==='window_control'){
+  const wantOpen=p.command==='vent';
+  return build('sync',wantOpen?'车窗通风开缝':'全部车窗关闭',ref=>{
+   const m=ref?.telemetry?.field_meta?.fd_window,v=m?.val;
+   return pack(v===wantOpen,m,`前排车窗：${onOff(v,'已开缝','已关闭')}`);
+  });
+ }
+ if(command==='set_valet_mode'){
+  const want=Boolean(p.on);
+  return build('sync',`代客模式${want?'开启':'关闭'}`,ref=>{
+   const m=ref?.telemetry?.field_meta?.valet_mode,v=m?.val;
+   return pack(v===want,m,`代客模式：${onOff(v)}`);
+  });
+ }
+ if(command==='speed_limit_set_limit'&&p.limit_mph!=null){
+  const want=Number(p.limit_mph);
+  return build('sync',`限速上限 ${Math.round(want*1.60934)} km/h`,ref=>{
+   const m=ref?.telemetry?.field_meta?.speed_limit_mph,v=m?.val;
+   return pack(v!=null&&Math.round(Number(v))===Math.round(want),m,v!=null?`当前上限：${Math.round(Number(v)*1.60934)} km/h (${v} mph)`:'未读取到限速');
+  });
+ }
+ if(command==='speed_limit_activate'||command==='speed_limit_deactivate'){
+  const want=command==='speed_limit_activate';
+  return build('sync',`限速模式${want?'开启':'关闭'}`,ref=>{
+   const m=ref?.telemetry?.field_meta?.speed_limit_active,v=m?.val;
+   return pack(v===want,m,`限速模式：${onOff(v)}`);
+  });
+ }
+ if(command==='set_vehicle_name'){
+  const want=String(p.vehicle_name||'').trim();
+  return build('sync',`车辆名称：${want}`,ref=>{
+   const m=ref?.telemetry?.field_meta?.vehicle_name,v=String(m?.val||'').trim();
+   return pack(v===want,m,`车辆名称：${v||'未设置'}`);
+  });
+ }
+ if(command==='set_scheduled_charging'){
+  const want=p.enable?'StartAt':'Off';
+  return build('sync',`定时充电：${p.enable?'已启用':'已关闭'}`,ref=>{
+   const m=ref?.telemetry?.field_meta?.scheduled_charging_mode,v=String(m?.val||'');
+   return pack(p.enable?(v!==''&&v!=='Off'):(v==='Off'),m,`定时充电模式：${v||'未知'}`);
+  });
+ }
+ if(command==='reset_valet_pin'||command==='schedule_software_update'||command==='cancel_software_update'){
+  return build('sync','已同步车端最新状态',ref=>{
+   const st=ref?.state?.state||'unknown',at=ref?.telemetry?.updated_at||ref?.state?.start_date||null;
+   const sw=ref?.telemetry?.field_meta?.sw_status?.val;
+   return pack(true,{source:'vehicle_data',at},command.includes('software_update')?`更新状态：${sw||'无待安装计划'}`:`车辆状态：${stateNames[st]||st}`);
+  });
+ }
+ return build('oneshot','车端网关确认送达（无持续状态字段）',ref=>{
+  const st=ref?.state?.state||'unknown',at=ref?.telemetry?.updated_at||ref?.state?.start_date||null;
+  const soc=ref?.telemetry?.charge_limit_soc;
+  return pack(null,{source:'vehicle',at},`车端在线状态：${stateNames[st]||st}${soc!=null?' · 充电上限 '+soc+'%':''}`,'vehicle',at);
+ });
+}
+function verifyControlOutcome(command,params,refreshed,sentAtMs=0){
+ const spec=controlExpectSpec(command,params);
+ const res=spec.readFn(refreshed);
+ const tsMs=res.returnedAt?Date.parse(res.returnedAt):0;
+ const fresh=sentAtMs>0?(tsMs>0&&tsMs>=sentAtMs-2000):(tsMs>0);
+ if(spec.mode==='oneshot'){
+  return {
+   status:'gateway',
+   verifiedOk:true,
+   verifiedText:'网关已确认送达',
+   expectedText:spec.expectedText,
+   actualText:res.actualText,
+   sourceLabel:res.sourceLabel,
+   returnedAt:res.returnedAt,
+   fresh:true
+  };
+ }
+ if(res.matched===true&&fresh){
+  return {
+   status:'confirmed',
+   verifiedOk:true,
+   verifiedText:'已收到回传并确认到位',
+   expectedText:spec.expectedText,
+   actualText:res.actualText,
+   sourceLabel:res.sourceLabel,
+   returnedAt:res.returnedAt,
+   fresh:true
+  };
+ }
+ if(res.matched===true&&!fresh){
+  return {
+   status:'stale_match',
+   verifiedOk:false,
+   verifiedText:'状态已一致，未收到本次新回传',
+   expectedText:spec.expectedText,
+   actualText:res.actualText,
+   sourceLabel:res.sourceLabel+'（旧读数）',
+   returnedAt:res.returnedAt,
+   fresh:false
+  };
+ }
+ return {
+  status:'mismatch',
+  verifiedOk:false,
+  verifiedText:fresh?'已回传但状态未变更':'暂未收到匹配的车端回传',
+  expectedText:spec.expectedText,
+  actualText:res.actualText,
+  sourceLabel:res.sourceLabel+(fresh?'':'（待更新）'),
+  returnedAt:res.returnedAt,
+  fresh
+ };
 }
 const ctrlCmdIco=(cmd,params={})=>{
  if(cmd==='actuate_trunk'&&params?.which_trunk==='front')return ctrlIco('frunk');
@@ -2391,7 +2648,8 @@ function renderControlView(){
      <div class="ctrl-banner-title"><h2>${esc(carTitle(car))} · 快捷控制台</h2><span class="state-badge ${st==='online'?'':'offline'}">${ctrlIco(st==='online'?'wake':'moon','is-sm')} ${esc(stateNames[st]||st)}</span></div>
      <div class="ctrl-banner-actions">
       <button type="button" class="button small-button" data-ctrl-cmd="wake_up" data-ctrl-params="{}" ${busy?'disabled':''}>${ctrlIco('wake','is-sm')} 唤醒车辆</button>
-      <button type="button" class="button small-button" id="ctrl-refresh" ${busy?'disabled':''}>${ctrlIco('refresh','is-sm')} 刷新状态</button>
+      <button type="button" class="button small-button" id="ctrl-sync-now" ${busy?'disabled':''}>${ctrlIco('bolt','is-sm')} 拉取车况</button>
+      <button type="button" class="button small-button" id="ctrl-refresh" ${busy?'disabled':''}>${ctrlIco('refresh','is-sm')} 刷新面板</button>
       <button type="button" class="button small-button" id="ctrl-lock-now">${ctrlIco('lock','is-sm')} 立即锁定</button>
      </div>
     </div>
@@ -2415,7 +2673,20 @@ function renderControlView(){
    </section>
   </div>
   ${oauthNeeded?`<section class="panel ctrl-oauth-card"><div class="ctrl-oauth-copy"><strong>当前官方令牌尚无控车权限（需要补充授权一次）</strong><p>您当前授权仅含只读数据权限，请先点击「前往 Tesla 授权控车」在官网确认授权，再回到此处点「我已授权，同步令牌」。</p></div><div class="ctrl-oauth-actions"><button type="button" class="button primary" id="ctrl-oauth-start">前往 Tesla 授权控车</button><button type="button" class="button small-button" id="ctrl-oauth-exchange" ${state.controlOAuthState?'':'hidden'}>我已授权，同步令牌</button></div></section>`:''}
-  ${last?`<div class="ctrl-result ${last.ok?'is-ok':'is-err'} ${last.justFinished?'task-flash':''}"><span class="ctrl-result-main">${ctrlIco(last.ok?'check':'x')} ${ctrlCmdIco(last.command)} <strong>${esc(ctrlCmdNames[last.command]||last.command)}</strong> · ${last.ok?'执行成功':'执行未成功'}（${esc(String(last.status))}${last.autoWoke?' · 已自动唤醒':''}${last.reason?' · '+esc(last.reason):''}）${last.verifiedText?`<span class="ctrl-verify-badge ${last.verifiedOk?'':'is-pending'}">${ctrlIco(last.verifiedOk?'check':'clock','is-sm')} ${esc(last.verifiedText)}</span>`:''}</span><small>${esc(last.at)}</small></div>`:''}
+  ${last?(()=>{
+   const cls=!last.ok?'is-err':(last.verifiedStatus==='confirmed'||last.verifiedStatus==='gateway'?'is-ok':'is-warn');
+   const badgeCls=last.verifiedStatus==='confirmed'?'':(last.verifiedStatus==='gateway'?'is-info':'is-pending');
+   const badgeIco=last.verifiedStatus==='confirmed'?'check':(last.verifiedStatus==='gateway'?'bolt':'clock');
+   const statusCopy=!last.ok?'执行未成功':(last.verifiedStatus==='confirmed'?'已执行并回传确认':(last.verifiedStatus==='gateway'?'网关已送达':'指令已下发 · 待回传核对'));
+   const canReverify=last.ok&&last.verifiedStatus!=='confirmed'&&last.verifiedStatus!=='gateway';
+   return `<div class="ctrl-result ${cls} ${last.justFinished?'task-flash':''}">
+    <div class="ctrl-result-head">
+     <span class="ctrl-result-main">${ctrlIco(last.ok?(last.verifiedStatus==='confirmed'||last.verifiedStatus==='gateway'?'check':'alert'):'x')} ${ctrlCmdIco(last.command,last.params||{})} <strong>${esc(ctrlCmdNames[last.command]||last.command)}</strong> · ${statusCopy}（${esc(String(last.status))}${last.autoWoke?' · 已自动唤醒':''}${last.reason?' · '+esc(last.reason):''}）${last.verifiedText?`<span class="ctrl-verify-badge ${badgeCls}">${ctrlIco(badgeIco,'is-sm')} ${esc(last.verifiedText)}</span>`:''}</span>
+     <small>${esc(last.at)}${canReverify?` · <button type="button" class="button small-button" id="ctrl-reverify-btn" ${busy?'disabled':''}>${ctrlIco('refresh','is-sm')} 主动拉取回传</button>`:''}</small>
+    </div>
+    ${last.ok&&last.actualText?`<div class="ctrl-return-box"><div class="ctrl-return-grid"><div class="ctrl-return-item"><small>期望执行目标</small><strong>${esc(last.expectedText||'—')}</strong></div><div class="ctrl-return-item"><small>车端实际回传</small><strong>${esc(last.actualText)}</strong></div><div class="ctrl-return-item"><small>回传渠道与时间</small><strong>${esc(last.sourceLabel||'—')}${last.returnedAt?' · '+esc(when(last.returnedAt,true)):''}</strong></div></div></div>`:''}
+   </div>`;
+  })():''}
   <div class="ctrl-tabs" role="tablist">${tabsHtml}</div>
   ${body}
   <section class="panel ctrl-history"><div class="panel-head"><div class="ctrl-card-title"><span class="ctrl-card-badge">${ctrlIco('clock')}</span><div><h3>指令审计日志</h3><p>保留最近 20 条远程控制记录</p></div></div></div><div class="table-wrap"><table><thead><tr><th>时间</th><th>指令</th><th>参数</th><th>结果</th><th>回执说明</th></tr></thead><tbody>${histRows||'<tr><td colspan="5" class="muted">暂无控制指令记录</td></tr>'}</tbody></table></div></section>
@@ -2453,32 +2724,39 @@ async function sendVehicleControl(command,params={},confirmText=''){
   const ok=await confirmControlAction(confirmText);
   if(!ok)return;
  }
+ const spec=controlExpectSpec(command,params);
  const st=state.controlData?.state?.state||'unknown',waking=st!=='online'&&command!=='wake_up',startedAt=Date.now();
- const steps=command==='wake_up'?['发送唤醒请求','等待车辆上线','同步状态确认']:['检查并唤醒车辆','下发控制指令','回执与状态确认'];
+ const step3=spec.mode==='oneshot'?'刷新车辆当前状态':(spec.mode==='sync'?'同步车端最新状态':'等待车端回传状态');
+ const steps=command==='wake_up'?['发送唤醒请求','等待车辆上线','等待车端回传状态']:['检查并唤醒车辆','下发控制指令',step3];
+ const rerender=()=>{if(state.view==='control'&&state.controlUnlocked)$('#view').innerHTML=renderControlView();};
  state.controlBusy={
   key:command+':'+JSON.stringify(params||{}),
   command,label:ctrlCmdNames[command]||command,waking,startedAt,
-  stage:waking?0:(command==='wake_up'?1:1),
+  stage:waking?0:1,
   title:(waking?'自动唤醒并执行：':'正在执行指令：')+(ctrlCmdNames[command]||command),
+  subtext:waking?'车辆当前处于休眠/离线状态，正在发送唤醒脉冲…':'正在通过官方签名网关下发控制指令…',
   steps
  };
  startTaskTimer(startedAt);
- if(state.view==='control'&&state.controlUnlocked)$('#view').innerHTML=renderControlView();
+ rerender();
  const phaseTimer=waking?setTimeout(()=>{
   if(state.controlBusy&&state.controlBusy.startedAt===startedAt&&state.controlBusy.stage===0){
    state.controlBusy.stage=1;
    state.controlBusy.title='正在下发指令：'+(ctrlCmdNames[command]||command);
-   if(state.view==='control'&&state.controlUnlocked)$('#view').innerHTML=renderControlView();
+   state.controlBusy.subtext='车辆已唤醒，正在向车端网关下发指令…';
+   rerender();
   }
  },4500):null;
- let cmdOk=false,cmdStatus=0,cmdReason='',autoWoke=false;
+ let cmdOk=false,cmdStatus=0,cmdReason='',autoWoke=false,sentAtMs=Date.now();
  try{
   const data=await api('/api/control/command',{method:'POST',body:JSON.stringify({car:state.car,command,params})});
   cmdOk=!!data.ok;cmdStatus=data.status||200;cmdReason=data.reason||data.message||'';autoWoke=!!data.auto_woke;
-  if(state.controlBusy){
+  if(data.sent_at){const parsed=Date.parse(data.sent_at);if(Number.isFinite(parsed))sentAtMs=parsed;}
+  if(cmdOk&&state.controlBusy){
    state.controlBusy.stage=2;
-   state.controlBusy.title='正在同步最新车辆状态确认到位…';
-   if(state.view==='control'&&state.controlUnlocked)$('#view').innerHTML=renderControlView();
+   state.controlBusy.title=spec.mode==='oneshot'?'网关已回执，正在刷新车况…':'指令已发往车辆，正在等待车端回传状态…';
+   state.controlBusy.subtext=spec.mode==='sync'?'等待车端生效并主动拉取最新 vehicle_data 回传…':'正在监听车辆实时遥测回传（期望：'+spec.expectedText+'）…';
+   rerender();
   }
  }catch(e){
   if(String(e.message||'').includes('控制密码')){state.controlUnlocked=false;state.controlData={unlocked:false};}
@@ -2486,18 +2764,70 @@ async function sendVehicleControl(command,params={},confirmText=''){
  }finally{
   if(phaseTimer)clearTimeout(phaseTimer);
  }
- let verifiedText='',verifiedOk=false;
- if(state.view==='control'&&state.controlUnlocked){
+
+ const sleepMs=ms=>new Promise(r=>setTimeout(r,ms));
+ let verifyRes={status:'failed',verifiedOk:false,verifiedText:'',expectedText:spec.expectedText,actualText:'',sourceLabel:'',returnedAt:null,fresh:false};
+ if(cmdOk&&state.view==='control'&&state.controlUnlocked){
+  const pullStatus=async()=>{
+   const refreshed=await api('/api/control/status?'+new URLSearchParams({car:String(state.car)}));
+   state.controlData=refreshed;state.controlUnlocked=!!refreshed.unlocked;
+   return verifyControlOutcome(command,params,refreshed,sentAtMs);
+  };
+  const syncLive=async()=>{
+   try{await api('/api/control/sync',{method:'POST',body:JSON.stringify({car:state.car})});}catch{}
+   return pullStatus();
+  };
+  try{
+   if(spec.mode==='oneshot'){
+    await sleepMs(1400);
+    verifyRes=await pullStatus();
+   }else if(spec.mode==='sync'){
+    await sleepMs(2200);
+    if(state.controlBusy){state.controlBusy.subtext='正在向 Tesla API 主动拉取车端回传状态…';rerender();}
+    verifyRes=await syncLive();
+    if(verifyRes.status!=='confirmed'){
+     await sleepMs(2500);
+     verifyRes=await syncLive();
+    }
+   }else{
+    let syncedOnce=false;
+    for(let i=1;i<=6;i++){
+     await sleepMs(i===1?1800:2000);
+     verifyRes=await pullStatus();
+     if(verifyRes.status==='confirmed')break;
+     if(i===3&&!syncedOnce){
+      syncedOnce=true;
+      if(state.controlBusy){state.controlBusy.subtext=`遥测暂未推回变化（当前：${verifyRes.actualText||'未知'}），正在主动拉取车端回传…`;rerender();}
+      verifyRes=await syncLive();
+      if(verifyRes.status==='confirmed')break;
+     }else if(state.controlBusy){
+      state.controlBusy.subtext=`正在等待车端遥测回传（第 ${i}/6 次 · 当前回传：${verifyRes.actualText||'未知'}）`;
+      rerender();
+     }
+    }
+   }
+  }catch{}
+ }else if(state.view==='control'&&state.controlUnlocked){
   try{
    const refreshed=await api('/api/control/status?'+new URLSearchParams({car:String(state.car)}));
    state.controlData=refreshed;state.controlUnlocked=!!refreshed.unlocked;
-   if(cmdOk)[verifiedText,verifiedOk]=verifyControlOutcome(command,params,refreshed);
   }catch{}
  }
+
  stopTaskTimer();
  state.controlBusy=null;
- state.controlLastResult={command,ok:cmdOk,status:cmdStatus,autoWoke,reason:cmdReason,verifiedText,verifiedOk,justFinished:true,at:when(new Date(),true)};
- toast((ctrlCmdNames[command]||command)+(cmdOk?(autoWoke?' 已自动唤醒并执行到位':' 已执行到位'):' 失败：'+cmdReason));
+ const cmdName=ctrlCmdNames[command]||command;
+ state.controlLastResult={
+  command,params,ok:cmdOk,status:cmdStatus,autoWoke,reason:cmdReason,sentAtMs,
+  verifiedStatus:verifyRes.status,verifiedOk:verifyRes.verifiedOk,verifiedText:verifyRes.verifiedText,
+  expectedText:verifyRes.expectedText,actualText:verifyRes.actualText,
+  sourceLabel:verifyRes.sourceLabel,returnedAt:verifyRes.returnedAt,
+  justFinished:true,at:when(new Date(),true)
+ };
+ if(!cmdOk)toast(`${cmdName} 失败：${cmdReason}`);
+ else if(verifyRes.status==='confirmed')toast(`${cmdName} 已确认执行到位（${verifyRes.actualText}）`);
+ else if(verifyRes.status==='gateway')toast(`${cmdName} 已发送并收到网关回执`);
+ else toast(`${cmdName} 已发送，暂未收到匹配的车端回传`);
  if(state.view==='control')$('#view').innerHTML=renderControlView();
 }
 const autoExamples=[
@@ -2932,6 +3262,30 @@ document.addEventListener('click',async e=>{
   sendVehicleControl('remote_auto_seat_climate_request',{auto_seat_position:pos,auto_climate_on:autoSeatBtn.dataset.ctrlAutoseat==='on'});return;
  }
  if(e.target.closest('#ctrl-refresh')){await withBtnBusy(e.target.closest('#ctrl-refresh'),`${ctrlIco('loader','is-sm ctrl-spin')} 刷新中…`,()=>loadControlView(state.epoch,true));return;}
+ if(e.target.closest('#ctrl-sync-now')){
+  const btn=e.target.closest('#ctrl-sync-now');
+  await withBtnBusy(btn,`${ctrlIco('loader','is-sm ctrl-spin')} 拉取中…`,async()=>{
+   try{
+    const sres=await api('/api/control/sync',{method:'POST',body:JSON.stringify({car:state.car})});
+    await loadControlView(state.epoch,true);
+    toast(sres.ok?'已从车端拉取并刷新最新回传状态':(sres.message||'拉取车况失败'));
+   }catch(err){toast(err.message||'拉取车况失败');}
+  });return;
+ }
+ if(e.target.closest('#ctrl-reverify-btn')&&state.controlLastResult){
+  const btn=e.target.closest('#ctrl-reverify-btn'),last=state.controlLastResult;
+  await withBtnBusy(btn,`${ctrlIco('loader','is-sm ctrl-spin')} 核对中…`,async()=>{
+   try{
+    await api('/api/control/sync',{method:'POST',body:JSON.stringify({car:state.car})});
+    const refreshed=await api('/api/control/status?'+new URLSearchParams({car:String(state.car)}));
+    state.controlData=refreshed;state.controlUnlocked=!!refreshed.unlocked;
+    const v=verifyControlOutcome(last.command,last.params||{},refreshed,last.sentAtMs||0);
+    Object.assign(last,{verifiedStatus:v.status,verifiedOk:v.verifiedOk,verifiedText:v.verifiedText,expectedText:v.expectedText,actualText:v.actualText,sourceLabel:v.sourceLabel,returnedAt:v.returnedAt,justFinished:true,at:when(new Date(),true)});
+    $('#view').innerHTML=renderControlView();
+    toast(v.status==='confirmed'?`已确认回传到位（${v.actualText}）`:`已更新回传：${v.actualText}`);
+   }catch(err){toast(err.message||'核对回传失败');}
+  });return;
+ }
  if(e.target.closest('#ctrl-lock-now')||e.target.closest('#auto-lock-now')){
   api('/api/control/lock',{method:'POST',body:'{}'}).then(()=>{
    state.controlUnlocked=false;state.controlData={unlocked:false};state.autoData={unlocked:false};
@@ -3090,16 +3444,27 @@ document.addEventListener('click',async e=>{
    }catch(err){handleAutoError(err);if(state.view==='automation')$('#view').innerHTML=renderAutomationView();}
    return;
   }
-  const rnow=e.target.closest('[data-auto-runnow]');
+   const rnow=e.target.closest('[data-auto-runnow]');
   if(rnow){
    const id=Number(rnow.dataset.autoRunnow),row=(state.autoData?.rules||[]).find(r=>r.id===id);
    try{
     if(!state.autoData?.unlocked){const ok=await ensureControlUnlockModal();if(!ok)return;}
-    await runAutoTask('runnow',id,'正在执行自动化规则：'+(row?.name||`#${id}`),['检查并唤醒车辆','依次下发控车动作','推送通知并刷新日志'],async setStage=>{
+    await runAutoTask('runnow',id,'正在执行自动化规则：'+(row?.name||`#${id}`),['检查并唤醒车辆','依次下发控车动作','同步车端回传状态','刷新运行与核验日志'],async setStage=>{
+     const sentAtMs=Date.now();
      const res=await api('/api/automation/run',{method:'POST',body:JSON.stringify({car:state.car,id,force:true})});
      setStage(2);
-     state.autoTaskResult={ok:!!res.ok,title:row?.name||`#${id}`,summary:res.ok?'自动化动作已全部执行到位':'部分或全部动作未执行成功，请核对明细',actions:res.actions||[],at:when(new Date(),true)};
-     toast(res.ok?'自动化动作已全部执行到位':'部分动作未执行成功，请查看下方日志');
+     await new Promise(r=>setTimeout(r,2000));
+     try{await api('/api/control/sync',{method:'POST',body:JSON.stringify({car:state.car})});}catch{}
+     let ctrlSnap=null;
+     try{ctrlSnap=await api('/api/control/status?'+new URLSearchParams({car:String(state.car)}));}catch{}
+     setStage(3);
+     const acts=(res.actions||[]).map(a=>{
+      if(!a.ok||!ctrlSnap||a.command==='wake_up')return a;
+      const v=verifyControlOutcome(a.command,a.params||{},ctrlSnap,sentAtMs);
+      return {...a,reason:`${v.verifiedText}${v.actualText?' · '+v.actualText:''}`};
+     });
+     state.autoTaskResult={ok:!!res.ok,title:row?.name||`#${id}`,summary:res.ok?'自动化动作已执行并完成回传核对':'部分或全部动作未执行成功，请核对明细',actions:acts,at:when(new Date(),true)};
+     toast(res.ok?'自动化动作已执行并完成回传核对':'部分动作未执行成功，请查看下方日志');
      await loadAutomationView(state.epoch,true);
     });
    }catch(err){

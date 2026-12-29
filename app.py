@@ -510,7 +510,7 @@ def charge_replay(c,q):
 
 def vehicle_telemetry(c,car):
     paths=[
-        'Gear','Locked','SentryMode','DetailedChargeState','ChargeLimitSoc','ChargePortDoorOpen',
+        'Gear','Locked','SentryMode','DetailedChargeState','ChargeLimitSoc','ChargePortDoorOpen','ChargeAmps',
         'EnergyRemaining','PackVoltage','PackCurrent','HvacPower','PreconditioningEnabled',
         'BrickVoltageMax','BrickVoltageMin','ModuleTempMax','ModuleTempMin',
         'DoorState.DriverFront','DoorState.DriverRear','DoorState.PassengerFront','DoorState.PassengerRear',
@@ -521,7 +521,8 @@ def vehicle_telemetry(c,car):
         'vehicle_state.fd_window','vehicle_state.fp_window','vehicle_state.rd_window','vehicle_state.rp_window',
         'vehicle_state.car_version','vehicle_state.dashcam_state','vehicle_state.dashcam_clip_save_available',
         'vehicle_state.is_user_present','vehicle_state.center_display_state','vehicle_state.valet_mode',
-        'vehicle_state.service_mode','vehicle_state.speed_limit_mode.active','vehicle_state.speed_limit_mode.current_limit_mph',
+        'vehicle_state.service_mode','vehicle_state.vehicle_name',
+        'vehicle_state.speed_limit_mode.active','vehicle_state.speed_limit_mode.current_limit_mph',
         'vehicle_state.tpms_rcp_front_value','vehicle_state.tpms_rcp_rear_value',
         'vehicle_state.tpms_soft_warning_fl','vehicle_state.tpms_soft_warning_fr','vehicle_state.tpms_soft_warning_rl','vehicle_state.tpms_soft_warning_rr',
         'vehicle_state.tpms_hard_warning_fl','vehicle_state.tpms_hard_warning_fr','vehicle_state.tpms_hard_warning_rl','vehicle_state.tpms_hard_warning_rr',
@@ -530,10 +531,14 @@ def vehicle_telemetry(c,car):
         'vehicle_state.media_info.media_playback_status','vehicle_state.media_info.now_playing_elapsed',
         'vehicle_state.media_info.now_playing_duration','vehicle_state.media_info.audio_volume',
         'vehicle_state.media_info.a2dp_source_name',
-        'vehicle_state.software_update.version','vehicle_state.software_update.download_perc','vehicle_state.software_update.install_perc',
+        'vehicle_state.software_update.version','vehicle_state.software_update.download_perc',
+        'vehicle_state.software_update.install_perc','vehicle_state.software_update.status','vehicle_state.software_update.scheduled_time_ms',
         'charge_state.charging_state','charge_state.charge_limit_soc','charge_state.charge_port_door_open',
+        'charge_state.charge_current_request','charge_state.charge_amps','charge_state.scheduled_charging_mode',
         'climate_state.driver_temp_setting','climate_state.passenger_temp_setting','climate_state.is_climate_on',
-        'climate_state.seat_heater_left','climate_state.seat_heater_right','climate_state.seat_heater_rear_left','climate_state.seat_heater_rear_right',
+        'climate_state.climate_keeper_mode','climate_state.defrost_mode','climate_state.bioweapon_mode',
+        'climate_state.cop_activation_temperature','climate_state.auto_seat_climate_left','climate_state.auto_seat_climate_right',
+        'climate_state.seat_heater_left','climate_state.seat_heater_right','climate_state.seat_heater_rear_left','climate_state.seat_heater_rear_center','climate_state.seat_heater_rear_right',
         'climate_state.seat_fan_front_left','climate_state.seat_fan_front_right','climate_state.steering_wheel_heater',
         'climate_state.steering_wheel_heat_level','climate_state.is_front_defroster_on','climate_state.is_rear_defroster_on',
         'climate_state.cabin_overheat_protection','climate_state.side_mirror_heaters','climate_state.wiper_blade_heater',
@@ -541,10 +546,13 @@ def vehicle_telemetry(c,car):
         'vehicle_config.rear_drive_unit','vehicle_config.has_seat_cooling','vehicle_config.roof_color',
     ]
     rows=c.execute("SELECT endpoint,path,value,received_at FROM field_values WHERE car_id=%s AND endpoint IN ('fleet_telemetry','vehicle_data') AND path=ANY(%s)",(car,paths)).fetchall()
-    ft={};vd={};updated=None
+    ft={};vd={};ft_ts={};vd_ts={};updated=None
     for r in rows:
-        target=ft if r['endpoint']=='fleet_telemetry' else vd
+        is_ft=(r['endpoint']=='fleet_telemetry')
+        target=ft if is_ft else vd
+        ts_map=ft_ts if is_ft else vd_ts
         target[r['path']]=r['value']
+        ts_map[r['path']]=r['received_at']
         if r['received_at'] and (updated is None or r['received_at']>updated):updated=r['received_at']
     rn_rows=c.execute("SELECT path,value FROM field_values WHERE car_id=%s AND endpoint='release_notes'",(car,)).fetchall()
     rn={r['path']:r['value'] for r in rn_rows}
@@ -554,12 +562,20 @@ def vehicle_telemetry(c,car):
         for k,v in fs.items():
             if k.endswith('.'+sfx):return v
         return None
+    def pick_meta(*keys):
+        best=None
+        for k in keys:
+            for src,val_map,ts_map,prio in (('fleet_telemetry',ft,ft_ts,1),('vehicle_data',vd,vd_ts,0)):
+                if k in val_map and val_map[k] is not None:
+                    ts=ts_map.get(k)
+                    cand=(ts.timestamp() if ts else 0.0,prio,val_map[k],src,ts)
+                    if best is None or cand[:2]>best[:2]:best=cand
+        return (best[2],best[3],best[4]) if best else (None,None,None)
     def pick(*keys):
-        for k in keys:
-            if k in ft and ft[k] is not None:return ft[k]
-        for k in keys:
-            if k in vd and vd[k] is not None:return vd[k]
-        return None
+        return pick_meta(*keys)[0]
+    def meta_entry(val,*keys):
+        raw,src,ts=pick_meta(*keys)
+        return {'val':val,'raw':raw,'source':src,'at':ts}
     def bval(*keys):
         v=pick(*keys)
         if v is None:return None
@@ -685,6 +701,46 @@ def vehicle_telemetry(c,car):
         'total_keys':fs_suffix('total_number_of_keys'),
         'fleet_telemetry_version':fs_suffix('fleet_telemetry_version'),
         'nearby_chargers':nearby,
+        'charge_amps':pick('charge_state.charge_current_request','ChargeAmps','charge_state.charge_amps'),
+        'climate_keeper_mode':pick('climate_state.climate_keeper_mode'),
+        'vehicle_name':pick('vehicle_state.vehicle_name'),
+        'field_meta':{
+            'locked':meta_entry(bval('Locked','vehicle_state.locked'),'Locked','vehicle_state.locked'),
+            'sentry_mode':meta_entry(sentry,'SentryMode','vehicle_state.sentry_mode'),
+            'hvac_on':meta_entry(hvac,'HvacPower','climate_state.is_climate_on'),
+            'preconditioning':meta_entry(bval('PreconditioningEnabled'),'PreconditioningEnabled'),
+            'driver_temp':meta_entry(pick('climate_state.driver_temp_setting'),'climate_state.driver_temp_setting'),
+            'passenger_temp':meta_entry(pick('climate_state.passenger_temp_setting'),'climate_state.passenger_temp_setting'),
+            'climate_keeper':meta_entry(pick('climate_state.climate_keeper_mode'),'climate_state.climate_keeper_mode'),
+            'defrost_mode':meta_entry(pick('climate_state.defrost_mode'),'climate_state.defrost_mode'),
+            'bioweapon':meta_entry(bval('climate_state.bioweapon_mode'),'climate_state.bioweapon_mode'),
+            'cop':meta_entry(pick('climate_state.cabin_overheat_protection'),'climate_state.cabin_overheat_protection'),
+            'cop_temp':meta_entry(pick('climate_state.cop_activation_temperature'),'climate_state.cop_activation_temperature'),
+            'wheel_heater':meta_entry(bval('climate_state.steering_wheel_heater'),'climate_state.steering_wheel_heater'),
+            'wheel_heat_level':meta_entry(pick('climate_state.steering_wheel_heat_level'),'climate_state.steering_wheel_heat_level'),
+            'seat_0':meta_entry(pick('climate_state.seat_heater_left'),'climate_state.seat_heater_left'),
+            'seat_1':meta_entry(pick('climate_state.seat_heater_right'),'climate_state.seat_heater_right'),
+            'seat_2':meta_entry(pick('climate_state.seat_heater_rear_left'),'climate_state.seat_heater_rear_left'),
+            'seat_4':meta_entry(pick('climate_state.seat_heater_rear_center'),'climate_state.seat_heater_rear_center'),
+            'seat_5':meta_entry(pick('climate_state.seat_heater_rear_right'),'climate_state.seat_heater_rear_right'),
+            'fan_1':meta_entry(pick('climate_state.seat_fan_front_left'),'climate_state.seat_fan_front_left'),
+            'fan_2':meta_entry(pick('climate_state.seat_fan_front_right'),'climate_state.seat_fan_front_right'),
+            'auto_seat_1':meta_entry(bval('climate_state.auto_seat_climate_left'),'climate_state.auto_seat_climate_left'),
+            'auto_seat_2':meta_entry(bval('climate_state.auto_seat_climate_right'),'climate_state.auto_seat_climate_right'),
+            'charge_state':meta_entry(chg,'DetailedChargeState','charge_state.charging_state'),
+            'charge_limit_soc':meta_entry(pick('ChargeLimitSoc','charge_state.charge_limit_soc'),'ChargeLimitSoc','charge_state.charge_limit_soc'),
+            'charge_port_open':meta_entry(bval('ChargePortDoorOpen','charge_state.charge_port_door_open'),'ChargePortDoorOpen','charge_state.charge_port_door_open'),
+            'charge_amps':meta_entry(pick('charge_state.charge_current_request','ChargeAmps','charge_state.charge_amps'),'charge_state.charge_current_request','ChargeAmps','charge_state.charge_amps'),
+            'scheduled_charging_mode':meta_entry(pick('charge_state.scheduled_charging_mode'),'charge_state.scheduled_charging_mode'),
+            'trunk_front':meta_entry(bval('DoorState.TrunkFront','vehicle_state.ft'),'DoorState.TrunkFront','vehicle_state.ft'),
+            'trunk_rear':meta_entry(bval('DoorState.TrunkRear','vehicle_state.rt'),'DoorState.TrunkRear','vehicle_state.rt'),
+            'fd_window':meta_entry(bval('vehicle_state.fd_window'),'vehicle_state.fd_window'),
+            'valet_mode':meta_entry(bval('vehicle_state.valet_mode'),'vehicle_state.valet_mode'),
+            'speed_limit_active':meta_entry(bval('vehicle_state.speed_limit_mode.active'),'vehicle_state.speed_limit_mode.active'),
+            'speed_limit_mph':meta_entry(spd_lim_mph,'vehicle_state.speed_limit_mode.current_limit_mph'),
+            'vehicle_name':meta_entry(pick('vehicle_state.vehicle_name'),'vehicle_state.vehicle_name'),
+            'sw_status':meta_entry(pick('vehicle_state.software_update.status'),'vehicle_state.software_update.status'),
+        },
         'updated_at':updated,
     }
 
@@ -1113,7 +1169,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             except psycopg.Error:
                 return self.respond({'error': 'data_unavailable'}, 503)
-        if path not in ('/api/login','/api/logout','/api/ai/chat','/api/ai/chat/clear','/api/ai/insight','/api/ai/drive-name','/api/drive-name','/api/control/unlock','/api/control/lock','/api/control/command','/api/control/oauth-start','/api/control/oauth-exchange','/api/automation/design','/api/automation/resolve-place','/api/automation/dry-run','/api/automation/save','/api/automation/status','/api/automation/delete','/api/automation/run','/api/automation/notify-save','/api/automation/notify-test'):return self.respond({'error':'未找到接口'},404)
+        if path not in ('/api/login','/api/logout','/api/ai/chat','/api/ai/chat/clear','/api/ai/insight','/api/ai/drive-name','/api/drive-name','/api/control/unlock','/api/control/lock','/api/control/command','/api/control/sync','/api/control/oauth-start','/api/control/oauth-exchange','/api/automation/design','/api/automation/resolve-place','/api/automation/dry-run','/api/automation/save','/api/automation/status','/api/automation/delete','/api/automation/run','/api/automation/notify-save','/api/automation/notify-test'):return self.respond({'error':'未找到接口'},404)
         # Only same-origin browser requests may change the local session.
         origin=self.headers.get('Origin')
         if origin and urlsplit(origin).netloc!=self.headers.get('Host'):return self.respond({'error':'请求来源不匹配'},403)
@@ -1140,7 +1196,7 @@ class Handler(BaseHTTPRequestHandler):
             size=int(self.headers.get('Content-Length','0'))
             if size<0 or size>65536:return self.respond({'error':'无效请求'},400)
             body=self.rfile.read(size) if size else b'{}'
-            target_suffix={'/api/control/command':'/command','/api/control/oauth-start':'/oauth/start','/api/control/oauth-exchange':'/oauth/exchange'}[path]
+            target_suffix={'/api/control/command':'/command','/api/control/sync':'/sync','/api/control/oauth-start':'/oauth/start','/api/control/oauth-exchange':'/oauth/exchange'}[path]
             code,res=self.fetch_collector_control('POST',target_suffix,body)
             return self.respond(res,code)
         if path.startswith('/api/automation/'):

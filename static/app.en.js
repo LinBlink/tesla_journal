@@ -212,7 +212,7 @@ function renderVehicle2D(s,p,car){
  const winCount=[wFL,wFR,wRL,wRR].filter(Boolean).length;
  const closedDoorSummary=openCount?`${openCount} open`:winCount?`${winCount} win open`:'All closed';
  const doorSummary=demo?'Demo open':closedDoorSummary;
- const hvacShort=hvacOn===true?(t.driver_temp!=null?`Climate ${fmt(t.driver_temp)}°C`:'HVAC On'):hvacOn===false?(p.inside_temp!=null?`Cabin ${fmt(p.inside_temp)}°C`:'HVAC Off'):'Cabin Idle';
+ const hvacShort=hvacOn===true?(t.driver_temp!=null?`Climate ${fmt(t.driver_temp)}°C`:'HVAC On'):hvacOn===false?(p.inside_temp!=null?`Cabin ${fmt(p.inside_temp)}°C`:'Climate Off'):'Cabin Idle';
  const packSub=t.brick_diff_mv!=null?`Spread ${fmt(t.brick_diff_mv,1)} mV`:t.sentry_mode?'Sentry Active':(stateNames[vstate]||'Standby');
  const rrSub=media.title?`♪ ${String(media.title).slice(0,9)}`:(t.gear?`${t.gear} Gear`:(stateNames[vstate]||'Standby'));
  const rlSub=t.charge_port_open||isCharging?'Port Open':locked?'Locked':'Unlocked';
@@ -676,7 +676,7 @@ function renderVehicleTodo(task){
  if(!titles[task.task_key]||!data)return '';
  let details;
  if(task.task_key==='charge'){
-  details=`${done?'Confirmed charge':'Recorded charge'} ${fmt(data.value,0)}%${data.target==null?'':` · Charge limit ${fmt(data.target,0)}%`}`;
+  details=`${done?'Confirmed charge':'Recorded charge'} ${fmt(data.value,0)}%${data.target==null?'':` · Limit ${fmt(data.target,0)}%`}`;
  }else if(task.task_key==='software'){
   details=done?`Installed version ${esc(data.value)}`:`Current version ${esc(data.value)} · Update to ${esc(data.target)}`;
  }else{
@@ -2126,7 +2126,7 @@ function renderTaskBanner(task){
   const ico=i<idx?ctrlIco('check','is-sm'):(i===idx?ctrlIco('loader','is-sm ctrl-spin'):ctrlIco('clock','is-sm'));
   return `<span class="task-step-pill ${cls}">${ico}<span>${esc(s)}</span></span>`;
  }).join('');
- return `<div class="task-banner" role="status" aria-live="polite"><div class="task-banner-head"><span class="task-banner-title">${ctrlIco('loader','ctrl-spin')}<span>${esc(task.title||task.label||'Task running')}</span></span><span class="task-elapsed-pill">Elapsed <span class="task-elapsed-sec">${sec}s</span></span></div><div class="task-progress-track"><div class="task-progress-fill" style="width:${Math.min(96,Math.max(18,pct))}%"></div></div>${stepHtml?`<div class="task-steps">${stepHtml}</div>`:''}</div>`;
+ return `<div class="task-banner" role="status" aria-live="polite"><div class="task-banner-head"><span class="task-banner-title">${ctrlIco('loader','ctrl-spin')}<span>${esc(task.title||task.label||'Task running')}</span></span><span class="task-elapsed-pill">Elapsed <span class="task-elapsed-sec">${sec}s</span></span></div><div class="task-progress-track"><div class="task-progress-fill" style="width:${Math.min(96,Math.max(18,pct))}%"></div></div>${task.subtext?`<div class="task-banner-sub">${esc(task.subtext)}</div>`:''}${stepHtml?`<div class="task-steps">${stepHtml}</div>`:''}</div>`;
 }
 async function withBtnBusy(btn,busyHtml,fn){
  if(!btn)return fn();
@@ -2139,19 +2139,276 @@ async function withBtnBusy(btn,busyHtml,fn){
   if(btn.isConnected){btn.disabled=was;btn.innerHTML=prev;}
  }
 }
-function verifyControlOutcome(command,params,refreshed){
- const t=refreshed?.telemetry||{},st=refreshed?.state?.state||'';
- if(command==='wake_up')return st==='online'?['Vehicle confirmed online',true]:['Woke up, waiting for online sync',false];
- if(command==='door_lock')return t.locked===true?['Doors confirmed locked',true]:['Acknowledged, awaiting telemetry sync',false];
- if(command==='door_unlock')return t.locked===false?['Doors confirmed unlocked',true]:['Acknowledged, awaiting telemetry sync',false];
- if(command==='auto_conditioning_start')return t.hvac_on===true?['Climate confirmed on',true]:['Acknowledged, awaiting telemetry sync',false];
- if(command==='auto_conditioning_stop')return t.hvac_on===false?['Climate confirmed off',true]:['Acknowledged, awaiting telemetry sync',false];
- if(command==='set_sentry_mode')return t.sentry_mode===Boolean(params?.on)?(params?.on?['Sentry confirmed armed',true]:['Sentry confirmed off',true]):['Acknowledged, awaiting telemetry sync',false];
- if(command==='charge_port_door_open')return t.charge_port_open===true?['Charge port confirmed open',true]:['Acknowledged, awaiting telemetry sync',false];
- if(command==='charge_port_door_close')return t.charge_port_open===false?['Charge port confirmed closed',true]:['Acknowledged, awaiting telemetry sync',false];
- if(command==='set_charge_limit'&&params?.percent!=null)return Number(t.charge_limit_soc)===Number(params.percent)?['Charge limit confirmed',true]:['Acknowledged, awaiting telemetry sync',false];
- if(command==='set_temps'&&params?.driver_temp!=null)return Math.abs(Number(t.driver_temp)-Number(params.driver_temp))<0.1?['Temperature confirmed',true]:['Acknowledged, awaiting telemetry sync',false];
- return ['Acknowledged by vehicle gateway',true];
+function controlExpectSpec(command,params={}){
+ const p=params||{};
+ const onOff=(b,onTxt='Open',offTxt='Off')=>b===true?onTxt:(b===false?offTxt:'Unknown');
+ const modeMap={off:'Off',on:'Keep Climate',dog:'Dog Mode',camp:'Camp Mode'};
+ const copMap={Off:'Off',On:'On (A/C)',NoAC:'Fan Only'};
+ const copTempMap={0:'Low',1:'Medium',2:'High'};
+ const seatNames={0:'Driver',1:'Passenger',2:'Rear L',4:'Rear M',5:'Rear R'};
+ const srcName=s=>s==='fleet_telemetry'?'Fleet Telemetry Push':(s==='vehicle_data'?'Tesla API Live Sync':'Vehicle State');
+ const build=(mode,expectedText,readFn)=>({mode,expectedText,readFn});
+ const pack=(matched,meta,actualText,fallbackSource='vehicle_data',fallbackAt=null)=>({
+  matched,
+  source:meta?.source||fallbackSource,
+  sourceLabel:srcName(meta?.source||fallbackSource),
+  returnedAt:meta?.at||fallbackAt||null,
+  raw:meta?.raw,
+  actualText
+ });
+
+ if(command==='wake_up'){
+  return build('streamed','Vehicle Online',ref=>{
+   const st=ref?.state?.state||'unknown',at=ref?.state?.start_date||null;
+   return pack(st==='online',{source:'vehicle',at},`Online State: ${stateNames[st]||st}`,'vehicle',at);
+  });
+ }
+ if(command==='door_lock'||command==='door_unlock'){
+  const want=command==='door_lock';
+  return build('streamed',want?'Doors Locked':'Doors Unlocked',ref=>{
+   const m=ref?.telemetry?.field_meta?.locked,v=m?.val??ref?.telemetry?.locked;
+   return pack(v===want,m,`Doors: ${onOff(v,'Locked','Unlocked')}`);
+  });
+ }
+ if(command==='set_sentry_mode'){
+  const want=Boolean(p.on);
+  return build('streamed',want?'Sentry Armed':'Sentry Off',ref=>{
+   const m=ref?.telemetry?.field_meta?.sentry_mode,v=m?.val??ref?.telemetry?.sentry_mode;
+   const rawTxt=m?.raw!=null?` (${m.raw})`:'';
+   return pack(v===want,m,`Sentry: ${onOff(v,'Open','Off')}${rawTxt}`);
+  });
+ }
+ if(command==='auto_conditioning_start'||command==='auto_conditioning_stop'){
+  const want=command==='auto_conditioning_start';
+  return build('streamed',want?'Climate On':'Climate Off',ref=>{
+   const m=ref?.telemetry?.field_meta?.hvac_on,v=m?.val??ref?.telemetry?.hvac_on;
+   const rawTxt=m?.raw!=null?` (${m.raw})`:'';
+   return pack(v===want,m,`Climate: ${onOff(v,'Active','Off')}${rawTxt}`);
+  });
+ }
+ if(command==='charge_port_door_open'||command==='charge_port_door_close'){
+  const want=command==='charge_port_door_open';
+  return build('streamed',want?'Charge Port Open':'Charge Port Closed',ref=>{
+   const m=ref?.telemetry?.field_meta?.charge_port_open,v=m?.val??ref?.telemetry?.charge_port_open;
+   return pack(v===want,m,`Charge Port: ${onOff(v,'Open','Off')}`);
+  });
+ }
+ if(command==='set_charge_limit'&&p.percent!=null){
+  const want=Number(p.percent);
+  return build('streamed',`Charge Limit ${want}%`,ref=>{
+   const m=ref?.telemetry?.field_meta?.charge_limit_soc,v=m?.val??ref?.telemetry?.charge_limit_soc;
+   return pack(v!=null&&Number(v)===want,m,v!=null?`Charge Limit: ${v}%`:'Charge limit unavailable');
+  });
+ }
+ if(command==='set_charging_amps'&&p.charging_amps!=null){
+  const want=Number(p.charging_amps);
+  return build('streamed',`Charge Current ${want} A`,ref=>{
+   const m=ref?.telemetry?.field_meta?.charge_amps,v=m?.val??ref?.telemetry?.charge_amps;
+   return pack(v!=null&&Number(v)===want,m,v!=null?`Target/Actual Current: ${v} A`:'Charge current unavailable');
+  });
+ }
+ if(command==='charge_start'||command==='charge_stop'){
+  const wantStart=command==='charge_start';
+  return build('streamed',wantStart?'Start charging':'Stop charging',ref=>{
+   const m=ref?.telemetry?.field_meta?.charge_state,v=String((m?.val??ref?.telemetry?.charge_state)||'');
+   const ok=wantStart?['Charging','Starting'].includes(v):(v!==''&&v!=='Charging');
+   return pack(ok,m,`Charge State: ${v||'Unknown'}`);
+  });
+ }
+ if(command==='actuate_trunk'){
+  const isFront=p.which_trunk==='front';
+  return build('streamed',isFront?'Actuate Frunk':'Actuate Trunk',ref=>{
+   const m=isFront?ref?.telemetry?.field_meta?.trunk_front:ref?.telemetry?.field_meta?.trunk_rear;
+   const v=m?.val??(isFront?ref?.telemetry?.doors?.ft:ref?.telemetry?.doors?.rt);
+   return pack(v!==undefined&&v!==null,m,`${isFront?'Frunk':'Trunk'}：${onOff(v,'Open','Off')}`);
+  });
+ }
+ if(command==='set_preconditioning_max'){
+  const want=Boolean(p.on);
+  return build('streamed',want?'Max Defrost On':'Max Defrost Off',ref=>{
+   const m=ref?.telemetry?.field_meta?.defrost_mode,pm=ref?.telemetry?.field_meta?.preconditioning;
+   const on=(m?.val!=null?Number(m.val)>0:null)??pm?.val;
+   return pack(on===want,(m?.at?m:pm),`Defrost/Precond: ${onOff(on,'Open','Off')}`);
+  });
+ }
+ if(command==='set_temps'&&p.driver_temp!=null){
+  const wd=Number(p.driver_temp),wp=Number(p.passenger_temp??p.driver_temp);
+  return build('sync',`Driver ${wd}°C / Passenger ${wp}°C`,ref=>{
+   const m=ref?.telemetry?.field_meta?.driver_temp,pm=ref?.telemetry?.field_meta?.passenger_temp;
+   const dv=m?.val??ref?.telemetry?.driver_temp,pv=pm?.val??ref?.telemetry?.passenger_temp;
+   const ok=dv!=null&&Math.abs(Number(dv)-wd)<0.2&&(pv==null||Math.abs(Number(pv)-wp)<0.2);
+   return pack(ok,m,(dv!=null||pv!=null)?`Driver ${dv??'—'}°C / Passenger ${pv??'—'}°C`:'Temperatures unavailable');
+  });
+ }
+ if(command==='set_climate_keeper_mode'){
+  const map={0:'off',1:'on',2:'dog',3:'camp'},want=map[Number(p.climate_keeper_mode)]||'off';
+  return build('sync',`Climate Mode: ${modeMap[want]||want}`,ref=>{
+   const m=ref?.telemetry?.field_meta?.climate_keeper,v=String((m?.val??ref?.telemetry?.climate_keeper_mode)||'').toLowerCase();
+   return pack(v===want,m,`Current Mode: ${modeMap[v]||v||'Unknown'}`);
+  });
+ }
+ if(command==='remote_seat_heater_request'){
+  const id=Number(p.heater||0),lv=Number(p.level||0);
+  return build('sync',`${seatNames[id]||'Seat '}Heat Level ${lv} Lv`,ref=>{
+   const m=ref?.telemetry?.field_meta?.['seat_'+id],v=m?.val;
+   return pack(v!=null&&Number(v)===lv,m,v!=null?`${seatNames[id]||'Seat '} Heat: ${v} Lv`:'Seat level unavailable');
+  });
+ }
+ if(command==='remote_seat_cooler_request'){
+  const pos=Number(p.seat_position||1),lv=Number(p.seat_cooler_level||0),nm=pos===1?'Driver':'Passenger';
+  return build('sync',`${nm}Vent Level ${lv} Lv`,ref=>{
+   const m=ref?.telemetry?.field_meta?.['fan_'+pos],v=m?.val;
+   return pack(v!=null&&Number(v)===lv,m,v!=null?`${nm} Vent: ${v} Lv`:'Vent level unavailable');
+  });
+ }
+ if(command==='remote_auto_seat_climate_request'){
+  const pos=Number(p.auto_seat_position||1),want=Boolean(p.auto_climate_on),nm=pos===1?'Driver':'Passenger';
+  return build('sync',`${nm}Auto seat${want?'Open':'Off'}`,ref=>{
+   const m=ref?.telemetry?.field_meta?.['auto_seat_'+pos],v=m?.val;
+   return pack(v===want,m,`${nm}Auto Seat: ${onOff(v)}`);
+  });
+ }
+ if(command==='remote_steering_wheel_heater_request'){
+  const want=Boolean(p.on);
+  return build('sync',`Steering Wheel Heater${want?'Open':'Off'}`,ref=>{
+   const m=ref?.telemetry?.field_meta?.wheel_heater,v=m?.val;
+   return pack(v===want,m,`Steering Heater: ${onOff(v)}`);
+  });
+ }
+ if(command==='remote_steering_wheel_heat_level_request'){
+  const lv=Number(p.level||0);
+  return build('sync',`Steering Heater ${lv} Lv`,ref=>{
+   const m=ref?.telemetry?.field_meta?.wheel_heat_level,v=m?.val;
+   return pack(v!=null&&Number(v)===lv,m,v!=null?`Steering Heater: ${v} Lv`:'Level unavailable');
+  });
+ }
+ if(command==='set_cabin_overheat_protection'){
+  const want=!p.on?'Off':(p.fan_only?'NoAC':'On');
+  return build('sync',`Cabin Overheat: ${copMap[want]}`,ref=>{
+   const m=ref?.telemetry?.field_meta?.cop,v=String(m?.val||'');
+   return pack(v===want,m,`Cabin Overheat: ${copMap[v]||v||'Unknown'}`);
+  });
+ }
+ if(command==='set_cop_temp'){
+  const want=copTempMap[Number(p.cop_temp)]||'Medium';
+  return build('sync',`Overheat Threshold: ${want}`,ref=>{
+   const m=ref?.telemetry?.field_meta?.cop_temp,v=String(m?.val||'');
+   return pack(v.toLowerCase()===want.toLowerCase(),m,`Threshold: ${v||'Unknown'}`);
+  });
+ }
+ if(command==='set_bioweapon_mode'){
+  const want=Boolean(p.on);
+  return build('sync',`Bioweapon defense mode${want?'Open':'Off'}`,ref=>{
+   const m=ref?.telemetry?.field_meta?.bioweapon,v=m?.val;
+   return pack(v===want,m,`Bioweapon Mode: ${onOff(v)}`);
+  });
+ }
+ if(command==='window_control'){
+  const wantOpen=p.command==='vent';
+  return build('sync',wantOpen?'Vent Windows':'Close All Windows',ref=>{
+   const m=ref?.telemetry?.field_meta?.fd_window,v=m?.val;
+   return pack(v===wantOpen,m,`Front Windows: ${onOff(v,'Vented','Off')}`);
+  });
+ }
+ if(command==='set_valet_mode'){
+  const want=Boolean(p.on);
+  return build('sync',`Valet mode${want?'Open':'Off'}`,ref=>{
+   const m=ref?.telemetry?.field_meta?.valet_mode,v=m?.val;
+   return pack(v===want,m,`Valet Mode: ${onOff(v)}`);
+  });
+ }
+ if(command==='speed_limit_set_limit'&&p.limit_mph!=null){
+  const want=Number(p.limit_mph);
+  return build('sync',`Speed Limit ${Math.round(want*1.60934)} km/h`,ref=>{
+   const m=ref?.telemetry?.field_meta?.speed_limit_mph,v=m?.val;
+   return pack(v!=null&&Math.round(Number(v))===Math.round(want),m,v!=null?`Current Limit: ${Math.round(Number(v)*1.60934)} km/h (${v} mph)`:'Speed limit unavailable');
+  });
+ }
+ if(command==='speed_limit_activate'||command==='speed_limit_deactivate'){
+  const want=command==='speed_limit_activate';
+  return build('sync',`Speed Limit Mode${want?'Open':'Off'}`,ref=>{
+   const m=ref?.telemetry?.field_meta?.speed_limit_active,v=m?.val;
+   return pack(v===want,m,`Speed Limit: ${onOff(v)}`);
+  });
+ }
+ if(command==='set_vehicle_name'){
+  const want=String(p.vehicle_name||'').trim();
+  return build('sync',`Vehicle Name: ${want}`,ref=>{
+   const m=ref?.telemetry?.field_meta?.vehicle_name,v=String(m?.val||'').trim();
+   return pack(v===want,m,`Vehicle Name: ${v||'Not Set'}`);
+  });
+ }
+ if(command==='set_scheduled_charging'){
+  const want=p.enable?'StartAt':'Off';
+  return build('sync',`Scheduled Charging: ${p.enable?'Enabled':'Off'}`,ref=>{
+   const m=ref?.telemetry?.field_meta?.scheduled_charging_mode,v=String(m?.val||'');
+   return pack(p.enable?(v!==''&&v!=='Off'):(v==='Off'),m,`Scheduled Charging Mode: ${v||'Unknown'}`);
+  });
+ }
+ if(command==='reset_valet_pin'||command==='schedule_software_update'||command==='cancel_software_update'){
+  return build('sync','Synced latest vehicle state',ref=>{
+   const st=ref?.state?.state||'unknown',at=ref?.telemetry?.updated_at||ref?.state?.start_date||null;
+   const sw=ref?.telemetry?.field_meta?.sw_status?.val;
+   return pack(true,{source:'vehicle_data',at},command.includes('software_update')?`Update Status: ${sw||'No scheduled update'}`:`Vehicle State: ${stateNames[st]||st}`);
+  });
+ }
+ return build('oneshot','Gateway Delivered (No Persistent Telemetry Field)',ref=>{
+  const st=ref?.state?.state||'unknown',at=ref?.telemetry?.updated_at||ref?.state?.start_date||null;
+  const soc=ref?.telemetry?.charge_limit_soc;
+  return pack(null,{source:'vehicle',at},`Vehicle Online State: ${stateNames[st]||st}${soc!=null?' · Limit '+soc+'%':''}`,'vehicle',at);
+ });
+}
+function verifyControlOutcome(command,params,refreshed,sentAtMs=0){
+ const spec=controlExpectSpec(command,params);
+ const res=spec.readFn(refreshed);
+ const tsMs=res.returnedAt?Date.parse(res.returnedAt):0;
+ const fresh=sentAtMs>0?(tsMs>0&&tsMs>=sentAtMs-2000):(tsMs>0);
+ if(spec.mode==='oneshot'){
+  return {
+   status:'gateway',
+   verifiedOk:true,
+   verifiedText:'Gateway Confirmed',
+   expectedText:spec.expectedText,
+   actualText:res.actualText,
+   sourceLabel:res.sourceLabel,
+   returnedAt:res.returnedAt,
+   fresh:true
+  };
+ }
+ if(res.matched===true&&fresh){
+  return {
+   status:'confirmed',
+   verifiedOk:true,
+   verifiedText:'Confirmed via Vehicle Return',
+   expectedText:spec.expectedText,
+   actualText:res.actualText,
+   sourceLabel:res.sourceLabel,
+   returnedAt:res.returnedAt,
+   fresh:true
+  };
+ }
+ if(res.matched===true&&!fresh){
+  return {
+   status:'stale_match',
+   verifiedOk:false,
+   verifiedText:'Matches Old Cache (No New Push)',
+   expectedText:spec.expectedText,
+   actualText:res.actualText,
+   sourceLabel:res.sourceLabel+' (Cached)',
+   returnedAt:res.returnedAt,
+   fresh:false
+  };
+ }
+ return {
+  status:'mismatch',
+  verifiedOk:false,
+  verifiedText:fresh?'Returned Unchanged':'Awaiting Matching Return',
+  expectedText:spec.expectedText,
+  actualText:res.actualText,
+  sourceLabel:res.sourceLabel+(fresh?'':' (Pending)'),
+  returnedAt:res.returnedAt,
+  fresh
+ };
 }
 const ctrlCmdIco=(cmd,params={})=>{
  if(cmd==='actuate_trunk'&&params?.which_trunk==='front')return ctrlIco('frunk');
@@ -2274,7 +2531,7 @@ function renderControlView(){
    </section>
   </div>`;
  }else if(tab==='climate'){
-  const seatMeta=[[0,'Driver seat','Front Left'],[1,'Passenger seat','Front Right'],[2,'Rear left','Rear Left'],[4,'Rear center','Rear Center'],[5,'Rear right','Rear Right']];
+  const seatMeta=[[0,'Driver seat','Front Left'],[1,'Passenger seat','Front Right'],[2,'Rear left','Rear L'],[4,'Rear center','Rear M'],[5,'Rear right','Rear R']];
   const seatBtn=([id,name,pos])=>`<button type="button" class="ctrl-seat-btn ${selSeat===id?'active':''}" data-ctrl-seat="${id}">${ctrlIco('seat','is-sm')}<span>${name}</span><small>${pos}</small></button>`;
   body=`<div class="ctrl-grid">
    <section class="panel ctrl-card">${cardHead('thermo','','Dual-Zone Temperature Control',`${fmt(drvTemp)}°C / ${fmt(pasTemp)}°C`,hvacOn?'is-on':'')}
@@ -2393,7 +2650,8 @@ function renderControlView(){
      <div class="ctrl-banner-title"><h2>${esc(carTitle(car))} · Quick Console</h2><span class="state-badge ${st==='online'?'':'offline'}">${ctrlIco(st==='online'?'wake':'moon','is-sm')} ${esc(stateNames[st]||st)}</span></div>
      <div class="ctrl-banner-actions">
       <button type="button" class="button small-button" data-ctrl-cmd="wake_up" data-ctrl-params="{}" ${busy?'disabled':''}>${ctrlIco('wake','is-sm')} Wake vehicle</button>
-      <button type="button" class="button small-button" id="ctrl-refresh" ${busy?'disabled':''}>${ctrlIco('refresh','is-sm')} Refresh status</button>
+      <button type="button" class="button small-button" id="ctrl-sync-now" ${busy?'disabled':''}>${ctrlIco('bolt','is-sm')} Sync Vehicle</button>
+      <button type="button" class="button small-button" id="ctrl-refresh" ${busy?'disabled':''}>${ctrlIco('refresh','is-sm')} Refresh Panel</button>
       <button type="button" class="button small-button" id="ctrl-lock-now">${ctrlIco('lock','is-sm')} Lock Now</button>
      </div>
     </div>
@@ -2417,7 +2675,20 @@ function renderControlView(){
    </section>
   </div>
   ${oauthNeeded?`<section class="panel ctrl-oauth-card"><div class="ctrl-oauth-copy"><strong>Current Tesla token lacks control scopes (one-time upgrade needed)</strong><p>Your current OAuth token is read-only. Click Authorize Controls on Tesla first, then click Sync Authorized Token here.</p></div><div class="ctrl-oauth-actions"><button type="button" class="button primary" id="ctrl-oauth-start">Authorize Controls on Tesla</button><button type="button" class="button small-button" id="ctrl-oauth-exchange" ${state.controlOAuthState?'':'hidden'}>Sync Authorized Token</button></div></section>`:''}
-  ${last?`<div class="ctrl-result ${last.ok?'is-ok':'is-err'} ${last.justFinished?'task-flash':''}"><span class="ctrl-result-main">${ctrlIco(last.ok?'check':'x')} ${ctrlCmdIco(last.command)} <strong>${esc(ctrlCmdNames[last.command]||last.command)}</strong> · ${last.ok?'Succeeded':'Failed'}（${esc(String(last.status))}${last.autoWoke?' · Auto-woke':''}${last.reason?' · '+esc(last.reason):''}）${last.verifiedText?`<span class="ctrl-verify-badge ${last.verifiedOk?'':'is-pending'}">${ctrlIco(last.verifiedOk?'check':'clock','is-sm')} ${esc(last.verifiedText)}</span>`:''}</span><small>${esc(last.at)}</small></div>`:''}
+  ${last?(()=>{
+   const cls=!last.ok?'is-err':(last.verifiedStatus==='confirmed'||last.verifiedStatus==='gateway'?'is-ok':'is-warn');
+   const badgeCls=last.verifiedStatus==='confirmed'?'':(last.verifiedStatus==='gateway'?'is-info':'is-pending');
+   const badgeIco=last.verifiedStatus==='confirmed'?'check':(last.verifiedStatus==='gateway'?'bolt':'clock');
+   const statusCopy=!last.ok?'Failed':(last.verifiedStatus==='confirmed'?'Executed & Return Confirmed':(last.verifiedStatus==='gateway'?'Gateway Delivered':'Sent · Pending Return Check'));
+   const canReverify=last.ok&&last.verifiedStatus!=='confirmed'&&last.verifiedStatus!=='gateway';
+   return `<div class="ctrl-result ${cls} ${last.justFinished?'task-flash':''}">
+    <div class="ctrl-result-head">
+     <span class="ctrl-result-main">${ctrlIco(last.ok?(last.verifiedStatus==='confirmed'||last.verifiedStatus==='gateway'?'check':'alert'):'x')} ${ctrlCmdIco(last.command,last.params||{})} <strong>${esc(ctrlCmdNames[last.command]||last.command)}</strong> · ${statusCopy}（${esc(String(last.status))}${last.autoWoke?' · Auto-woke':''}${last.reason?' · '+esc(last.reason):''}）${last.verifiedText?`<span class="ctrl-verify-badge ${badgeCls}">${ctrlIco(badgeIco,'is-sm')} ${esc(last.verifiedText)}</span>`:''}</span>
+     <small>${esc(last.at)}${canReverify?` · <button type="button" class="button small-button" id="ctrl-reverify-btn" ${busy?'disabled':''}>${ctrlIco('refresh','is-sm')} Re-sync Return</button>`:''}</small>
+    </div>
+    ${last.ok&&last.actualText?`<div class="ctrl-return-box"><div class="ctrl-return-grid"><div class="ctrl-return-item"><small>Expected Target</small><strong>${esc(last.expectedText||'—')}</strong></div><div class="ctrl-return-item"><small>Vehicle Returned</small><strong>${esc(last.actualText)}</strong></div><div class="ctrl-return-item"><small>Source & Timestamp</small><strong>${esc(last.sourceLabel||'—')}${last.returnedAt?' · '+esc(when(last.returnedAt,true)):''}</strong></div></div></div>`:''}
+   </div>`;
+  })():''}
   <div class="ctrl-tabs" role="tablist">${tabsHtml}</div>
   ${body}
   <section class="panel ctrl-history"><div class="panel-head"><div class="ctrl-card-title"><span class="ctrl-card-badge">${ctrlIco('clock')}</span><div><h3>Command Audit Log</h3><p>Showing the latest 20 remote control commands</p></div></div></div><div class="table-wrap"><table><thead><tr><th>Time</th><th>Command</th><th>Parameters</th><th>Result</th><th>Details</th></tr></thead><tbody>${histRows||'<tr><td colspan="5" class="muted">No remote control commands recorded yet</td></tr>'}</tbody></table></div></section>
@@ -2455,32 +2726,39 @@ async function sendVehicleControl(command,params={},confirmText=''){
   const ok=await confirmControlAction(confirmText);
   if(!ok)return;
  }
+ const spec=controlExpectSpec(command,params);
  const st=state.controlData?.state?.state||'unknown',waking=st!=='online'&&command!=='wake_up',startedAt=Date.now();
- const steps=command==='wake_up'?['Send Wake Request','Await Vehicle Online','Verify Live State']:['Check & Wake Vehicle','Send Command','Ack & Verify State'];
+ const step3=spec.mode==='oneshot'?'Refresh Current State':(spec.mode==='sync'?'Sync Live Vehicle State':'Await Vehicle Return');
+ const steps=command==='wake_up'?['Send Wake Request','Await Vehicle Online','Await Vehicle Return']:['Check & Wake Vehicle','Send Command',step3];
+ const rerender=()=>{if(state.view==='control'&&state.controlUnlocked)$('#view').innerHTML=renderControlView();};
  state.controlBusy={
   key:command+':'+JSON.stringify(params||{}),
   command,label:ctrlCmdNames[command]||command,waking,startedAt,
-  stage:waking?0:(command==='wake_up'?1:1),
+  stage:waking?0:1,
   title:(waking?'Auto-waking & running: ':'Executing command: ')+(ctrlCmdNames[command]||command),
+  subtext:waking?'Vehicle asleep/offline; sending wake pulse…':'Sending command via signed vehicle gateway…',
   steps
  };
  startTaskTimer(startedAt);
- if(state.view==='control'&&state.controlUnlocked)$('#view').innerHTML=renderControlView();
+ rerender();
  const phaseTimer=waking?setTimeout(()=>{
   if(state.controlBusy&&state.controlBusy.startedAt===startedAt&&state.controlBusy.stage===0){
    state.controlBusy.stage=1;
    state.controlBusy.title='Sending command: '+(ctrlCmdNames[command]||command);
-   if(state.view==='control'&&state.controlUnlocked)$('#view').innerHTML=renderControlView();
+   state.controlBusy.subtext='Vehicle awake; sending command to gateway…';
+   rerender();
   }
  },4500):null;
- let cmdOk=false,cmdStatus=0,cmdReason='',autoWoke=false;
+ let cmdOk=false,cmdStatus=0,cmdReason='',autoWoke=false,sentAtMs=Date.now();
  try{
   const data=await api('/api/control/command',{method:'POST',body:JSON.stringify({car:state.car,command,params})});
   cmdOk=!!data.ok;cmdStatus=data.status||200;cmdReason=data.reason||data.message||'';autoWoke=!!data.auto_woke;
-  if(state.controlBusy){
+  if(data.sent_at){const parsed=Date.parse(data.sent_at);if(Number.isFinite(parsed))sentAtMs=parsed;}
+  if(cmdOk&&state.controlBusy){
    state.controlBusy.stage=2;
-   state.controlBusy.title='Syncing latest vehicle state to verify…';
-   if(state.view==='control'&&state.controlUnlocked)$('#view').innerHTML=renderControlView();
+   state.controlBusy.title=spec.mode==='oneshot'?'Gateway acked; refreshing state…':'Command sent; waiting for returned state…';
+   state.controlBusy.subtext=spec.mode==='sync'?'Waiting for vehicle update & syncing vehicle_data…':'Listening for live telemetry return (Expected: '+spec.expectedText+')…';
+   rerender();
   }
  }catch(e){
   if(String(e.message||'').includes('Control password')){state.controlUnlocked=false;state.controlData={unlocked:false};}
@@ -2488,18 +2766,70 @@ async function sendVehicleControl(command,params={},confirmText=''){
  }finally{
   if(phaseTimer)clearTimeout(phaseTimer);
  }
- let verifiedText='',verifiedOk=false;
- if(state.view==='control'&&state.controlUnlocked){
+
+ const sleepMs=ms=>new Promise(r=>setTimeout(r,ms));
+ let verifyRes={status:'failed',verifiedOk:false,verifiedText:'',expectedText:spec.expectedText,actualText:'',sourceLabel:'',returnedAt:null,fresh:false};
+ if(cmdOk&&state.view==='control'&&state.controlUnlocked){
+  const pullStatus=async()=>{
+   const refreshed=await api('/api/control/status?'+new URLSearchParams({car:String(state.car)}));
+   state.controlData=refreshed;state.controlUnlocked=!!refreshed.unlocked;
+   return verifyControlOutcome(command,params,refreshed,sentAtMs);
+  };
+  const syncLive=async()=>{
+   try{await api('/api/control/sync',{method:'POST',body:JSON.stringify({car:state.car})});}catch{}
+   return pullStatus();
+  };
+  try{
+   if(spec.mode==='oneshot'){
+    await sleepMs(1400);
+    verifyRes=await pullStatus();
+   }else if(spec.mode==='sync'){
+    await sleepMs(2200);
+    if(state.controlBusy){state.controlBusy.subtext='Polling live vehicle_data from Tesla API…';rerender();}
+    verifyRes=await syncLive();
+    if(verifyRes.status!=='confirmed'){
+     await sleepMs(2500);
+     verifyRes=await syncLive();
+    }
+   }else{
+    let syncedOnce=false;
+    for(let i=1;i<=6;i++){
+     await sleepMs(i===1?1800:2000);
+     verifyRes=await pullStatus();
+     if(verifyRes.status==='confirmed')break;
+     if(i===3&&!syncedOnce){
+      syncedOnce=true;
+      if(state.controlBusy){state.controlBusy.subtext=`No telemetry change pushed yet (Current: ${verifyRes.actualText||'Unknown'}), polling live vehicle_data…`;rerender();}
+      verifyRes=await syncLive();
+      if(verifyRes.status==='confirmed')break;
+     }else if(state.controlBusy){
+      state.controlBusy.subtext=`Awaiting vehicle telemetry return (poll ${i}/6 · current: ${verifyRes.actualText||'Unknown'}）`;
+      rerender();
+     }
+    }
+   }
+  }catch{}
+ }else if(state.view==='control'&&state.controlUnlocked){
   try{
    const refreshed=await api('/api/control/status?'+new URLSearchParams({car:String(state.car)}));
    state.controlData=refreshed;state.controlUnlocked=!!refreshed.unlocked;
-   if(cmdOk)[verifiedText,verifiedOk]=verifyControlOutcome(command,params,refreshed);
   }catch{}
  }
+
  stopTaskTimer();
  state.controlBusy=null;
- state.controlLastResult={command,ok:cmdOk,status:cmdStatus,autoWoke,reason:cmdReason,verifiedText,verifiedOk,justFinished:true,at:when(new Date(),true)};
- toast((ctrlCmdNames[command]||command)+(cmdOk?(autoWoke?' auto-woke & verified':' executed & verified'):' failed: '+cmdReason));
+ const cmdName=ctrlCmdNames[command]||command;
+ state.controlLastResult={
+  command,params,ok:cmdOk,status:cmdStatus,autoWoke,reason:cmdReason,sentAtMs,
+  verifiedStatus:verifyRes.status,verifiedOk:verifyRes.verifiedOk,verifiedText:verifyRes.verifiedText,
+  expectedText:verifyRes.expectedText,actualText:verifyRes.actualText,
+  sourceLabel:verifyRes.sourceLabel,returnedAt:verifyRes.returnedAt,
+  justFinished:true,at:when(new Date(),true)
+ };
+ if(!cmdOk)toast(`${cmdName} failed: ${cmdReason}`);
+ else if(verifyRes.status==='confirmed')toast(`${cmdName} verified via return (${verifyRes.actualText}）`);
+ else if(verifyRes.status==='gateway')toast(`${cmdName} sent & gateway acknowledged`);
+ else toast(`${cmdName} sent, awaiting matching vehicle return`);
  if(state.view==='control')$('#view').innerHTML=renderControlView();
 }
 const autoExamples=[
@@ -2934,6 +3264,30 @@ document.addEventListener('click',async e=>{
   sendVehicleControl('remote_auto_seat_climate_request',{auto_seat_position:pos,auto_climate_on:autoSeatBtn.dataset.ctrlAutoseat==='on'});return;
  }
  if(e.target.closest('#ctrl-refresh')){await withBtnBusy(e.target.closest('#ctrl-refresh'),`${ctrlIco('loader','is-sm ctrl-spin')} Refreshing…`,()=>loadControlView(state.epoch,true));return;}
+ if(e.target.closest('#ctrl-sync-now')){
+  const btn=e.target.closest('#ctrl-sync-now');
+  await withBtnBusy(btn,`${ctrlIco('loader','is-sm ctrl-spin')} Syncing…`,async()=>{
+   try{
+    const sres=await api('/api/control/sync',{method:'POST',body:JSON.stringify({car:state.car})});
+    await loadControlView(state.epoch,true);
+    toast(sres.ok?'Synced latest returned vehicle state':(sres.message||'Vehicle sync failed'));
+   }catch(err){toast(err.message||'Vehicle sync failed');}
+  });return;
+ }
+ if(e.target.closest('#ctrl-reverify-btn')&&state.controlLastResult){
+  const btn=e.target.closest('#ctrl-reverify-btn'),last=state.controlLastResult;
+  await withBtnBusy(btn,`${ctrlIco('loader','is-sm ctrl-spin')} Checking…`,async()=>{
+   try{
+    await api('/api/control/sync',{method:'POST',body:JSON.stringify({car:state.car})});
+    const refreshed=await api('/api/control/status?'+new URLSearchParams({car:String(state.car)}));
+    state.controlData=refreshed;state.controlUnlocked=!!refreshed.unlocked;
+    const v=verifyControlOutcome(last.command,last.params||{},refreshed,last.sentAtMs||0);
+    Object.assign(last,{verifiedStatus:v.status,verifiedOk:v.verifiedOk,verifiedText:v.verifiedText,expectedText:v.expectedText,actualText:v.actualText,sourceLabel:v.sourceLabel,returnedAt:v.returnedAt,justFinished:true,at:when(new Date(),true)});
+    $('#view').innerHTML=renderControlView();
+    toast(v.status==='confirmed'?`Return verified (${v.actualText}）`:`Return updated: ${v.actualText}`);
+   }catch(err){toast(err.message||'Verification failed');}
+  });return;
+ }
  if(e.target.closest('#ctrl-lock-now')||e.target.closest('#auto-lock-now')){
   api('/api/control/lock',{method:'POST',body:'{}'}).then(()=>{
    state.controlUnlocked=false;state.controlData={unlocked:false};state.autoData={unlocked:false};
@@ -3092,16 +3446,27 @@ document.addEventListener('click',async e=>{
    }catch(err){handleAutoError(err);if(state.view==='automation')$('#view').innerHTML=renderAutomationView();}
    return;
   }
-  const rnow=e.target.closest('[data-auto-runnow]');
+   const rnow=e.target.closest('[data-auto-runnow]');
   if(rnow){
    const id=Number(rnow.dataset.autoRunnow),row=(state.autoData?.rules||[]).find(r=>r.id===id);
    try{
     if(!state.autoData?.unlocked){const ok=await ensureControlUnlockModal();if(!ok)return;}
-    await runAutoTask('runnow',id,'Executing automation: '+(row?.name||`#${id}`),['Check & Wake Vehicle','Dispatch Actions','Notify & Refresh Logs'],async setStage=>{
+    await runAutoTask('runnow',id,'Executing automation: '+(row?.name||`#${id}`),['Check & Wake Vehicle','Dispatch Actions','Sync Returned State','Refresh Run & Verify Logs'],async setStage=>{
+     const sentAtMs=Date.now();
      const res=await api('/api/automation/run',{method:'POST',body:JSON.stringify({car:state.car,id,force:true})});
      setStage(2);
-     state.autoTaskResult={ok:!!res.ok,title:row?.name||`#${id}`,summary:res.ok?'All automation actions executed & verified':'Some or all actions failed; check details',actions:res.actions||[],at:when(new Date(),true)};
-     toast(res.ok?'All automation actions executed & verified':'Some actions did not succeed; inspect run log below');
+     await new Promise(r=>setTimeout(r,2000));
+     try{await api('/api/control/sync',{method:'POST',body:JSON.stringify({car:state.car})});}catch{}
+     let ctrlSnap=null;
+     try{ctrlSnap=await api('/api/control/status?'+new URLSearchParams({car:String(state.car)}));}catch{}
+     setStage(3);
+     const acts=(res.actions||[]).map(a=>{
+      if(!a.ok||!ctrlSnap||a.command==='wake_up')return a;
+      const v=verifyControlOutcome(a.command,a.params||{},ctrlSnap,sentAtMs);
+      return {...a,reason:`${v.verifiedText}${v.actualText?' · '+v.actualText:''}`};
+     });
+     state.autoTaskResult={ok:!!res.ok,title:row?.name||`#${id}`,summary:res.ok?'Automation ran & return check complete':'Some or all actions failed; check details',actions:acts,at:when(new Date(),true)};
+     toast(res.ok?'Automation ran & return check complete':'Some actions failed; see logs below');
      await loadAutomationView(state.epoch,true);
     });
    }catch(err){

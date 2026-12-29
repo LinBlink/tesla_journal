@@ -253,8 +253,29 @@ def control_status(c,carid):
   'has_charging_cmds':'vehicle_charging_cmds' in scopes,
   'key_paired':key_paired,'proxy_ok':proxy_reachable(),
   'oauth_bridge_ready':bool(OAUTH_BRIDGE_URL and OAUTH_BRIDGE_SECRET),
+  'server_time':now().isoformat(),
   'history':[{**r,'created_at':r['created_at'].isoformat()} for r in logs],
  }
+
+def sync_vehicle_data(c,carid):
+ car=c.execute('SELECT id,vin FROM cars WHERE id=%s',(carid,)).fetchone()
+ if not car:return 404,{'ok':False,'error':'vehicle_not_found','message':'未找到车辆'}
+ entry=next(e for e in ENDPOINTS if e['name']=='vehicle_data')
+ client=Client(c)
+ try:
+  res=client.request(entry,car)
+ except BudgetPause as e:
+  return 429,{'ok':False,'error':'budget_paused','message':f'当前采集配额限制：{e}'}
+ except AuthorizationPause as e:
+  return 401,{'ok':False,'error':'authorization_required','message':str(e)}
+ except FileNotFoundError:
+  return 401,{'ok':False,'error':'authorization_required','message':'缺少有效授权令牌'}
+ if res is None:
+  row=c.execute("SELECT state,http_status,message FROM endpoint_status WHERE car_id=%s AND endpoint='vehicle_data'",(carid,)).fetchone()
+  code=(row or {}).get('http_status') or 502
+  msg=(row or {}).get('message') or (row or {}).get('state') or '同步车端状态失败'
+  return (408 if code==408 else 502),{'ok':False,'status':code,'reason':msg,'message':msg}
+ return 200,{'ok':True,'status':200,'synced_at':now().isoformat(),'blocks':sorted(res.keys()) if isinstance(res,dict) else []}
 
 def _vehicle_is_awake(c,carid):
  row=c.execute('SELECT state FROM states WHERE car_id=%s ORDER BY start_date DESC LIMIT 1',(carid,)).fetchone()
@@ -338,8 +359,13 @@ def execute_control_command(c,carid,command,raw_params,auto_wake=True):
   record_control_log(c,carid,command,payload,403,False,'missing_scope:'+req_scope,{})
   return 403,{'ok':False,'error':'missing_scope','scope':req_scope,'message':f'当前授权缺少 {req_scope} 权限，请先在控制页完成授权升级。'}
  if command=='wake_up':
-  if not auto_wake:return _send_control_request(c,carid,car,tok,command,payload,spec,path,log=True)
+  sent_at=now().isoformat()
+  if not auto_wake:
+   code,wres=_send_control_request(c,carid,car,tok,command,payload,spec,path,log=True)
+   wres['sent_at']=sent_at
+   return code,wres
   awake,wres=ensure_vehicle_awake(c,carid,car,tok)
+  wres['sent_at']=sent_at
   return (200 if awake else (wres.get('status') or 408)),wres
  woke=False
  if auto_wake and not _vehicle_is_awake(c,carid):
@@ -349,13 +375,16 @@ def execute_control_command(c,carid,command,raw_params,auto_wake=True):
    return 408,{'ok':False,'status':408,'command':command,'reason':'自动唤醒超时，车辆仍处于休眠或离线状态','wake':wres}
   woke=True
   time.sleep(1.5)
+ sent_at=now().isoformat()
  out_code,res=_send_control_request(c,carid,car,tok,command,payload,spec,path,log=True)
  if auto_wake and not res.get('ok') and _is_sleep_error(res.get('status',0),res.get('reason',''),res.get('response')):
   awake,wres=ensure_vehicle_awake(c,carid,car,tok)
   if awake:
    woke=True
    time.sleep(1.5)
+   sent_at=now().isoformat()
    out_code,res=_send_control_request(c,carid,car,tok,command,payload,spec,path,log=True)
+ res['sent_at']=sent_at
  if woke:res['auto_woke']=True
  return out_code,res
 class ControlHandler(BaseHTTPRequestHandler):
@@ -375,6 +404,10 @@ class ControlHandler(BaseHTTPRequestHandler):
   if u.path=='/command':
    carid=int(data.get('car') or 1)
    with connect() as c:code,res=execute_control_command(c,carid,data.get('command',''),data.get('params'))
+   return self._send(code,res)
+  if u.path=='/sync':
+   carid=int(data.get('car') or 1)
+   with connect() as c:code,res=sync_vehicle_data(c,carid)
    return self._send(code,res)
   if u.path=='/automation/run':
    carid=int(data.get('car') or 1);rid=int(data.get('id') or 0);force=bool(data.get('force',True))
