@@ -2406,12 +2406,24 @@ async function loadFaceApi(){
   faceApiPromise=(async()=>{
    const mod=await import('/vendor/face/face-api.esm.js');
    const fa=mod.default||mod;
+   if(fa.tf){
+    let ready=false;
+    for(const backend of ['webgl','cpu']){
+     try{
+      if(await fa.tf.setBackend(backend)){
+       await fa.tf.ready();
+       ready=true;
+       break;
+      }
+     }catch{}
+    }
+    if(!ready&&fa.tf.ready)await fa.tf.ready();
+   }
    await Promise.all([
     fa.nets.tinyFaceDetector.loadFromUri('/vendor/face/model'),
     fa.nets.faceLandmark68TinyNet.loadFromUri('/vendor/face/model'),
     fa.nets.faceRecognitionNet.loadFromUri('/vendor/face/model')
    ]);
-   if(fa.tf?.ready)await fa.tf.ready();
    return fa;
   })().catch(err=>{faceApiPromise=null;throw err;});
  }
