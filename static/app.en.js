@@ -30,7 +30,7 @@ const sections={
  payback:{name:'Payback',title:'VehiclePayback',description:'Payback progress & breakdown at ¥350k vehicle cost and ¥1.5/km.'},
  listening:{name:'Listening',title:'Media Playback History',description:'Review tracks, artists, audio sources and drive associations.'}
 };
-const state={cars:[],labels:{},car:null,view:'overview',drivingHoursPeriod:'day',page:1,size:25,q:'',from:'',to:'',metric:'battery_level',mapMode:'dark',routeDrive:'latest',routeView:'track',heatmap:null,batteryHealth:null,listeningData:null,listeningQuery:'',alertsExpanded:true,alertsFilter:'all',alertsQuery:'',demoDoors:false,hide2dLabels:false,controlUnlocked:false,controlData:null,controlTab:'security',controlSeat:0,controlLastResult:null,controlOAuthState:'',controlOAuthUrl:'',navData:null,navQuery:'',navCandidates:[],navAiRecs:[],navAiMeta:null,navShowNew:false,navEditingId:null,navFilterFav:false,navResolving:false,navRecommending:false,autoData:null,autoDraft:null,autoDraftId:null,autoPrompt:'',autoDesigner:'',autoModel:'',autoDryRun:null,autoDesigning:false,tpmsVisible:{tpms_pressure_fl:true,tpms_pressure_fr:true,tpms_pressure_rl:true,tpms_pressure_rr:true,outside_temp:true},summary:null,series:{points:[],total:0},records:null,epoch:0,detailEpoch:0};
+const state={cars:[],labels:{},car:null,view:'overview',drivingHoursPeriod:'day',page:1,size:25,q:'',from:'',to:'',metric:'battery_level',mapMode:'dark',routeDrive:'latest',routeView:'track',heatmap:null,batteryHealth:null,listeningData:null,listeningQuery:'',alertsExpanded:true,alertsFilter:'all',alertsQuery:'',demoDoors:false,hide2dLabels:false,controlUnlocked:false,controlData:null,controlTab:'security',controlSeat:0,controlLastResult:null,controlOAuthState:'',controlOAuthUrl:'',navData:null,navQuery:'',navCandidates:[],navAiRecs:[],navAiMeta:null,navShowNew:false,navEditingId:null,navFilterFav:false,navResolving:false,navRecommending:false,navPreview:null,autoData:null,autoDraft:null,autoDraftId:null,autoPrompt:'',autoDesigner:'',autoModel:'',autoDryRun:null,autoDesigning:false,tpmsVisible:{tpms_pressure_fl:true,tpms_pressure_fr:true,tpms_pressure_rl:true,tpms_pressure_rr:true,outside_temp:true},summary:null,series:{points:[],total:0},records:null,epoch:0,detailEpoch:0};
 let searchTimeout;
 const NAV_GROUPS=Journal.groups;
 const renderSubTabs=Journal.tabs;
@@ -875,6 +875,11 @@ function wgs84ToGcj02(lat,lon){
  let magic=Math.sin(radLat);magic=1-ee*magic*magic;const sqrtMagic=Math.sqrt(magic);
  return [lat+(dLat*180)/((a*(1-ee))/(magic*sqrtMagic)*Math.PI),lon+(dLon*180)/(a/sqrtMagic*Math.cos(radLat)*Math.PI)];
 }
+function gcj02ToWgs84(lat,lon){
+ lat=Number(lat);lon=Number(lon);if(outOfChina(lat,lon))return [lat,lon];
+ const g=wgs84ToGcj02(lat,lon);
+ return [Number((2*lat-g[0]).toFixed(6)),Number((2*lon-g[1]).toFixed(6))];
+}
 function destroyRouteMap(id){
  const entry=routeMaps.get(id);
  if(entry){try{entry.map.remove();}catch{}routeMaps.delete(id);}
@@ -1289,6 +1294,7 @@ async function loadView(quiet=false){
  const section=sections[state.view];$('#page-title').textContent=section.title;$('#page-description').textContent=section.description;$('#breadcrumb-title').textContent=section.name;updateNav();
  if(state.view!=='positions')destroyRouteMap('route-plot');
  if(state.view!=='listening')destroyRouteMap('listening-map');
+ if(state.view!=='nav')destroyRouteMap('nav-map');
  if(state.view!=='overview'&&typeof window.disposeModel3Viewer==='function')window.disposeModel3Viewer();
  if(Journal.has(state.view)){await Journal.load(epoch,quiet);return;}
  if(state.view==='data'){await loadDataView(epoch,quiet);return;}
@@ -3208,15 +3214,124 @@ async function sendVehicleControl(command,params={},confirmText=''){
  else toast(`${cmdName} sent, awaiting matching vehicle return`);
  if(state.view==='control')$('#view').innerHTML=renderControlView();
 }
+function renderNavPreviewBar(){
+ const p=state.navPreview;
+ if(!p)return `<div class="nav-preview-bar"><div class="nav-preview-meta"><strong>${ctrlIco('nav','is-sm')} Click the map to pick a point, or click any place to preview</strong><small>Click anywhere on AMap to pick & send/favorite a destination; all saved spots appear as gold ★ pins.</small></div></div>`;
+ const coordTxt=p.lat!=null&&p.lon!=null?`${Number(p.lat).toFixed(5)}, ${Number(p.lon).toFixed(5)}`:'';
+ return `<div class="nav-preview-bar">
+  <div class="nav-preview-meta">
+   <strong>${ctrlIco('nav','is-sm')} ${esc(p.name||'Preview Location')} ${p.isPicked?'<span class="ctrl-pill">Map Pin</span>':''}</strong>
+   <small>${esc(p.formatted_address||p.address||p.name||'')}${coordTxt?' · '+esc(coordTxt):''}</small>
+  </div>
+  <div class="nav-item-actions">
+   <button type="button" class="button primary small-button" id="nav-preview-send">${ctrlIco('nav','is-sm')} Send Pin to Nav</button>
+   <button type="button" class="button small-button" id="nav-preview-fav">☆ Favorite Pin</button>
+   <button type="button" class="button small-button" id="nav-preview-clear">Clear Preview</button>
+  </div>
+ </div>`;
+}
+function isNavPreviewMatch(item){
+ const p=state.navPreview;
+ if(!p||!item)return false;
+ if(p.id!=null&&item.id!=null)return Number(p.id)===Number(item.id);
+ return p.lat!=null&&item.lat!=null&&Math.abs(Number(p.lat)-Number(item.lat))<1e-4&&Math.abs(Number(p.lon)-Number(item.lon))<1e-4;
+}
+function mountNavMap(autoFit=false){
+ const el=document.querySelector('#nav-map');
+ if(!el||typeof L==='undefined')return;
+ const d=state.navData||{},favs=(d.favorites||[]).filter(f=>f.lat!=null&&f.lon!=null),carC=d.car_coords||{};
+ const hasCar=carC.lat!=null&&carC.lon!=null&&(Number(carC.lat)!==0||Number(carC.lon)!==0);
+ let entry=routeMaps.get('nav-map');
+ if(!entry||!entry.map.getContainer()?.isConnected||entry.map.getContainer()!==el){
+  destroyRouteMap('nav-map');
+  const center=state.navPreview?.lat!=null?wgs84ToGcj02(state.navPreview.lat,state.navPreview.lon):(hasCar?wgs84ToGcj02(carC.lat,carC.lon):[32.02,119.18]);
+  const map=L.map(el,{zoomControl:true,attributionControl:true,preferCanvas:true}).setView(center,13);
+  const layers=amapLayers(state.mapMode);
+  for(const l of layers)l.addTo(map);
+  const markerLayer=L.layerGroup().addTo(map);
+  entry={map,layers,markerLayer,coords:[center],single:true};
+  routeMaps.set('nav-map',entry);
+  map.on('click',async ev=>{
+   const [wLat,wLon]=gcj02ToWgs84(ev.latlng.lat,ev.latlng.lng);
+   const fallback=`Map Pin (${wLat.toFixed(5)}, ${wLon.toFixed(5)})`;
+   state.navPreview={name:fallback,address:fallback,formatted_address:fallback,lat:wLat,lon:wLon,source:'map_pick',isPicked:true};
+   updateNavPreviewDom();
+   mountNavMap(false);
+   try{
+    const res=await api('/api/nav/regeo',{method:'POST',body:JSON.stringify({car:state.car,lat:wLat,lon:wLon})});
+    if(res.place&&state.navPreview&&Math.abs(Number(state.navPreview.lat)-wLat)<1e-4){
+     state.navPreview={...res.place,formatted_address:res.place.address,isPicked:true};
+     updateNavPreviewDom();
+     mountNavMap(false);
+    }
+   }catch{}
+  });
+ }
+ const {map,markerLayer}=entry;
+ markerLayer.clearLayers();
+ const allBounds=[];
+ const mkPin=(cls,glyph)=>L.divIcon({className:'nav-pin-wrap',html:`<span class="nav-pin ${cls}">${glyph}</span>`,iconSize:[28,28],iconAnchor:[14,14]});
+ if(hasCar){
+  const g=wgs84ToGcj02(carC.lat,carC.lon);allBounds.push(g);
+  L.marker(g,{icon:mkPin('is-car','Car')}).addTo(markerLayer).bindTooltip('Current Car Location').bindPopup(`<strong>Current Car Location</strong><br>${Number(carC.lat).toFixed(5)}, ${Number(carC.lon).toFixed(5)}`);
+ }
+ for(const f of favs){
+  const g=wgs84ToGcj02(f.lat,f.lon);allBounds.push(g);
+  const m=L.marker(g,{icon:mkPin('is-fav',f.is_favorite?'★':'●')}).addTo(markerLayer);
+  m.bindTooltip(esc(f.name),{direction:'top',offset:[0,-12]});
+  m.bindPopup(`<strong>${esc(f.name)}</strong><br><small>${esc(f.address||f.name)}</small>`);
+  m.on('click',()=>{
+   state.navPreview={...f,formatted_address:f.address,isPicked:false};
+   updateNavPreviewDom();
+   mountNavMap(false);
+  });
+ }
+ const pv=state.navPreview;
+ if(pv&&pv.lat!=null&&pv.lon!=null){
+  const g=wgs84ToGcj02(pv.lat,pv.lon);allBounds.push(g);
+  const pm=L.marker(g,{icon:mkPin('is-preview','⌖'),zIndexOffset:500}).addTo(markerLayer);
+  pm.bindPopup(`<strong>${esc(pv.name||'Preview Location')}</strong><br><small>${esc(pv.formatted_address||pv.address||'')}</small>`);
+  if(!autoFit){
+   map.panTo(g,{animate:true});
+   if(map.getZoom()<14)map.setZoom(15,{animate:true});
+   pm.openPopup();
+  }
+ }
+ if(autoFit&&allBounds.length){
+  if(allBounds.length===1)map.setView(allBounds[0],15);
+  else map.fitBounds(L.latLngBounds(allBounds),{padding:[36,36],maxZoom:16});
+ }
+ setTimeout(()=>map.invalidateSize(false),60);
+}
+function updateNavPreviewDom(){
+ const slot=$('#nav-preview-slot');
+ if(slot)slot.innerHTML=renderNavPreviewBar();
+ document.querySelectorAll('.nav-item[data-nav-key]').forEach(el=>{
+  const key=el.dataset.navKey;
+  const p=state.navPreview;
+  el.classList.toggle('is-preview',!!p&&(p._key===key||(p.id!=null&&key==='fav:'+p.id)));
+ });
+}
+function setNavPreview(item,key=''){
+ if(!item||item.lat==null||item.lon==null){
+  toast('No exact coordinates yet; send text directly or search coordinates first');
+  return;
+ }
+ state.navPreview={...item,formatted_address:item.formatted_address||item.address||item.name,_key:key};
+ updateNavPreviewDom();
+ mountNavMap(false);
+ const mapBox=$('#nav-map');
+ if(mapBox)mapBox.scrollIntoView({behavior:'smooth',block:'nearest'});
+}
 function renderNavView(){
  const d=state.navData||{},favsAll=d.favorites||[],hist=d.history||[],carC=d.car_coords||{};
  const favs=state.navFilterFav?favsAll.filter(x=>x.is_favorite):favsAll;
  const distText=m=>{if(m==null||!Number.isFinite(Number(m)))return '';const n=Number(m);return n>=1000?`${(n/1000).toFixed(1)} km`:`${Math.round(n)} m`;};
- const candsHtml=(state.navCandidates||[]).map((c,idx)=>`<div class="nav-item"><div class="nav-item-top"><div class="nav-item-info"><span class="nav-item-title">${ctrlIco('nav','is-sm')} ${esc(c.name)} ${c.distance_m!=null?`<span class="ctrl-pill">${esc(distText(c.distance_m))}</span>`:''}</span><span class="nav-item-addr">${esc(c.formatted_address||c.address||'')} · ${Number(c.lat).toFixed(5)}, ${Number(c.lon).toFixed(5)}</span></div><div class="nav-item-actions"><button type="button" class="button primary small-button" data-nav-cand-send="${idx}">${ctrlIco('nav','is-sm')} Send Nav</button><button type="button" class="button small-button" data-nav-cand-save="${idx}">☆ Favorite</button></div></div></div>`).join('');
+ const candsHtml=(state.navCandidates||[]).map((c,idx)=>`<div class="nav-item nav-item-clickable ${isNavPreviewMatch(c)?'is-preview':''}" data-nav-key="cand:${idx}" data-nav-cand-preview="${idx}"><div class="nav-item-top"><div class="nav-item-info"><span class="nav-item-title">${ctrlIco('nav','is-sm')} ${esc(c.name)} ${c.distance_m!=null?`<span class="ctrl-pill">${esc(distText(c.distance_m))}</span>`:''}</span><span class="nav-item-addr">${esc(c.formatted_address||c.address||'')} · ${Number(c.lat).toFixed(5)}, ${Number(c.lon).toFixed(5)}</span></div><div class="nav-item-actions"><button type="button" class="button small-button" data-nav-cand-preview="${idx}">Map Preview</button><button type="button" class="button primary small-button" data-nav-cand-send="${idx}">${ctrlIco('nav','is-sm')} Send Nav</button><button type="button" class="button small-button" data-nav-cand-save="${idx}">☆ Favorite</button></div></div></div>`).join('');
  const favsHtml=favs.map(f=>{
   const isEd=Number(state.navEditingId)===Number(f.id);
   const coordTxt=f.lat!=null&&f.lon!=null?`${Number(f.lat).toFixed(5)}, ${Number(f.lon).toFixed(5)}`:'Send by address text';
-  return `<div class="nav-item ${f.is_favorite?'is-fav':''}">
+  return `<div class="nav-item nav-item-clickable ${f.is_favorite?'is-fav':''} ${isNavPreviewMatch(f)?'is-preview':''}" data-nav-key="fav:${f.id}" data-nav-fav-preview="${f.id}">
    <div class="nav-item-top">
     <div class="nav-item-info">
      ${isEd?`<div class="nav-search-row"><input id="nav-rename-input" type="text" maxlength="80" value="${esc(f.name)}" placeholder="Enter new name"><button type="button" class="button primary small-button" data-nav-rename-save="${f.id}">Save Name</button><button type="button" class="button small-button" id="nav-rename-cancel">Cancel</button></div>`:`<span class="nav-item-title">${esc(f.name)} ${f.use_count?`<span class="ctrl-pill">Sent ${fmt(f.use_count,0)}x</span>`:''}</span>`}
@@ -3224,6 +3339,7 @@ function renderNavView(){
     </div>
     <div class="nav-item-actions">
      <button type="button" class="nav-star-btn ${f.is_favorite?'is-on':''}" data-nav-star="${f.id}" title="${f.is_favorite?'Remove Favorite':'Add Favorite'}">${f.is_favorite?'★':'☆'}</button>
+     ${f.lat!=null?`<button type="button" class="button small-button" data-nav-fav-preview="${f.id}">Preview</button>`:''}
      <button type="button" class="button primary small-button" data-nav-fav-send="${f.id}">${ctrlIco('nav','is-sm')} Send Nav</button>
      <button type="button" class="button small-button" data-nav-edit="${f.id}">Rename</button>
      <button type="button" class="button small-button" data-nav-del="${f.id}">Delete</button>
@@ -3231,12 +3347,13 @@ function renderNavView(){
    </div>
   </div>`;
  }).join('');
- const recsHtml=(state.navAiRecs||[]).map((r,idx)=>`<div class="nav-item"><div class="nav-item-top"><div class="nav-item-info"><span class="nav-item-title">${ctrlIco(r.source==='ai'?'bolt':'clock','is-sm')} ${esc(r.name)} ${r.distance_m!=null?`<span class="ctrl-pill">${esc(distText(r.distance_m))}</span>`:''}</span><span class="nav-item-addr">${esc(r.reason||'')} · ${esc(r.address||'')}</span></div><div class="nav-item-actions"><button type="button" class="button primary small-button" data-nav-rec-send="${idx}">${ctrlIco('nav','is-sm')} Send Nav</button><button type="button" class="button small-button" data-nav-rec-save="${idx}">☆ Favorite</button></div></div></div>`).join('');
+ const recsHtml=(state.navAiRecs||[]).map((r,idx)=>`<div class="nav-item nav-item-clickable ${isNavPreviewMatch(r)?'is-preview':''}" data-nav-key="rec:${idx}" data-nav-rec-preview="${idx}"><div class="nav-item-top"><div class="nav-item-info"><span class="nav-item-title">${ctrlIco(r.source==='ai'?'bolt':'clock','is-sm')} ${esc(r.name)} ${r.distance_m!=null?`<span class="ctrl-pill">${esc(distText(r.distance_m))}</span>`:''}</span><span class="nav-item-addr">${esc(r.reason||'')} · ${esc(r.address||'')}</span></div><div class="nav-item-actions"><button type="button" class="button small-button" data-nav-rec-preview="${idx}">Preview</button><button type="button" class="button primary small-button" data-nav-rec-send="${idx}">${ctrlIco('nav','is-sm')} Send Nav</button><button type="button" class="button small-button" data-nav-rec-save="${idx}">☆ Favorite</button></div></div></div>`).join('');
  const histHtml=hist.map(h=>`<tr><td>${esc(when(h.created_at,true))}</td><td>${esc(h.command==='share'?'Address Share Nav':'GPS Coordinate Nav')}</td><td><code>${esc(JSON.stringify(h.params||{}))}</code></td><td><span class="ctrl-status-tag ${h.ok?'is-ok':'is-err'}">${ctrlIco(h.ok?'check':'x','is-sm')} ${h.ok?'Delivered':'Failed'} (${esc(String(h.status))})</span></td></tr>`).join('');
+ const modes=[['dark','Dark'],['standard','Standard'],['sat','Satellite']];
  return `<div class="nav-shell">
   <section class="panel nav-hero">
    <div class="nav-card-head">
-    <div><h3>${ctrlIco('nav','is-sm')} Send Destination to Car Navigation</h3><p class="small muted">No face verification required — search places for exact GPS coordinates or share an address directly to the vehicle.</p></div>
+    <div><h3>${ctrlIco('nav','is-sm')} Send Destination to Car Navigation</h3><p class="small muted">No face lock required — search places or click directly on the map below to navigate.</p></div>
     <div class="ctrl-pills"><span class="ctrl-pill is-ok">${ctrlIco('check','is-sm')} No Face Lock · Instant Nav</span><span class="ctrl-pill">State · ${esc(stateNames[d.online_state]||d.online_state||'Unknown')}</span>${carC.lat?`<span class="ctrl-pill">Car @ ${Number(carC.lat).toFixed(4)}, ${Number(carC.lon).toFixed(4)}</span>`:''}</div>
    </div>
    <form id="nav-search-form" class="nav-search-row">
@@ -3245,6 +3362,18 @@ function renderNavView(){
     <button type="button" class="button small-button" id="nav-send-direct-btn">Send Text Directly</button>
    </form>
    ${candsHtml?`<div class="nav-list">${candsHtml}</div>`:''}
+  </section>
+  <section class="panel nav-map-panel">
+   <div class="nav-card-head">
+    <div><h3>🗺 Interactive Map Picker & Saved Places</h3><p class="small muted">Click anywhere on the map to pick a point; click ★ pins or list cards to preview.</p></div>
+    <div class="nav-map-legend"><span><i class="nav-dot is-car"></i>Vehicle</span><span><i class="nav-dot is-fav"></i>Saved Spots (${fmt(favsAll.filter(x=>x.lat!=null).length,0)})</span><span><i class="nav-dot is-preview"></i>Selected Pin</span></div>
+   </div>
+   <div class="amap-toolbar">
+    <div class="amap-modes" data-map-id="nav-map">${modes.map(([m,lb])=>`<button type="button" data-map-mode="${m}" class="${state.mapMode===m?'active':''}">${lb}</button>`).join('')}</div>
+    <div class="amap-actions"><button type="button" class="amap-fit" id="nav-map-car">Center on Car</button><button type="button" class="amap-fit" id="nav-map-fit">Fit All Saved</button></div>
+   </div>
+   <div id="nav-map" class="amap-box nav-map-box" role="region" aria-label="Quick Navigation Map Picker & Preview"></div>
+   <div id="nav-preview-slot">${renderNavPreviewBar()}</div>
   </section>
   <div class="nav-columns">
    <section class="panel nav-card">
@@ -3259,7 +3388,7 @@ function renderNavView(){
      <div class="ctrl-form-row"><div class="ctrl-field"><label for="nav-new-name">Destination Name</label><input id="nav-new-name" name="name" maxlength="80" placeholder="e.g., Office / Home / Supercharger" required></div><div class="ctrl-field"><label for="nav-new-addr">Address or Landmark (auto-matches GPS)</label><input id="nav-new-addr" name="address" maxlength="200" placeholder="Enter address or landmark"></div></div>
      <div class="ctrl-form-row"><button type="submit" class="button primary small-button" id="nav-new-submit">Save & Favorite</button><button type="button" class="button small-button" id="nav-new-cancel">Cancel</button></div>
     </form>`:''}
-    <div class="nav-list">${favsHtml||'<p class="small muted">No saved destinations yet. Add from search results, AI suggestions, or + New Destination.</p>'}</div>
+    <div class="nav-list">${favsHtml||'<p class="small muted">No saved destinations yet. Add from search results, map picker, AI suggestions, or + New Destination.</p>'}</div>
    </section>
    <section class="panel nav-card">
     <div class="nav-card-head">
@@ -3280,6 +3409,7 @@ async function loadNavView(epoch,quiet=false){
   if(epoch!==state.epoch)return;
   state.navData=data;
   $('#view').innerHTML=renderNavView();
+  mountNavMap(!quiet);
   notify('');$('#refresh-status').textContent='Checked at '+when(new Date());
   if(!state.navAiRecs.length&&!state.navRecommending){
    loadNavRecommendations(epoch);
@@ -3289,7 +3419,7 @@ async function loadNavView(epoch,quiet=false){
 }
 async function loadNavRecommendations(epoch){
  state.navRecommending=true;
- if(state.view==='nav')$('#view').innerHTML=renderNavView();
+ if(state.view==='nav'){$('#view').innerHTML=renderNavView();mountNavMap(false);}
  try{
   const res=await api('/api/nav/recommend',{method:'POST',body:JSON.stringify({car:state.car})});
   if(epoch!==state.epoch)return;
@@ -3298,7 +3428,7 @@ async function loadNavRecommendations(epoch){
  }catch{}
  finally{
   state.navRecommending=false;
-  if(epoch===state.epoch&&state.view==='nav')$('#view').innerHTML=renderNavView();
+  if(epoch===state.epoch&&state.view==='nav'){$('#view').innerHTML=renderNavView();mountNavMap(false);}
  }
 }
 async function sendNavToCar(dest){
@@ -4084,16 +4214,30 @@ document.addEventListener('click',async e=>{
    if(!q){toast('Please enter a place or address');return;}
    sendNavToCar({name:q,address:q,prefer_address:true});return;
   }
-  if(e.target.closest('#nav-filter-fav')){state.navFilterFav=!state.navFilterFav;$('#view').innerHTML=renderNavView();return;}
-  if(e.target.closest('#nav-new-toggle')){state.navShowNew=!state.navShowNew;$('#view').innerHTML=renderNavView();return;}
-  if(e.target.closest('#nav-new-cancel')){state.navShowNew=false;$('#view').innerHTML=renderNavView();return;}
+  if(e.target.closest('#nav-preview-send')&&state.navPreview){sendNavToCar(state.navPreview);return;}
+  if(e.target.closest('#nav-preview-fav')&&state.navPreview){
+   const p=state.navPreview;
+   api('/api/nav/save',{method:'POST',body:JSON.stringify({car:state.car,name:p.name||'Map Pin',address:p.formatted_address||p.address||p.name,lat:p.lat,lon:p.lon,source:p.source||'map_pick',is_favorite:true})}).then(res=>{if(state.navData)state.navData.favorites=res.favorites;toast(`Favorited “${p.name}”`);$('#view').innerHTML=renderNavView();mountNavMap(false);}).catch(err=>toast(err.message));
+   return;
+  }
+  if(e.target.closest('#nav-preview-clear')){state.navPreview=null;updateNavPreviewDom();mountNavMap(false);return;}
+  if(e.target.closest('#nav-map-car')){
+   const carC=state.navData?.car_coords||{},en=routeMaps.get('nav-map');
+   if(en&&carC.lat!=null&&carC.lon!=null)en.map.setView(wgs84ToGcj02(carC.lat,carC.lon),16,{animate:true});
+   else toast('Vehicle coordinates unavailable');
+   return;
+  }
+  if(e.target.closest('#nav-map-fit')){mountNavMap(true);return;}
+  if(e.target.closest('#nav-filter-fav')){state.navFilterFav=!state.navFilterFav;$('#view').innerHTML=renderNavView();mountNavMap(false);return;}
+  if(e.target.closest('#nav-new-toggle')){state.navShowNew=!state.navShowNew;$('#view').innerHTML=renderNavView();mountNavMap(false);return;}
+  if(e.target.closest('#nav-new-cancel')){state.navShowNew=false;$('#view').innerHTML=renderNavView();mountNavMap(false);return;}
   if(e.target.closest('#nav-ai-refresh')){loadNavRecommendations(state.epoch);return;}
   const cs=e.target.closest('[data-nav-cand-send]');
   if(cs){const c=state.navCandidates[Number(cs.dataset.navCandSend)];if(c)sendNavToCar(c);return;}
   const cfv=e.target.closest('[data-nav-cand-save]');
   if(cfv){
    const c=state.navCandidates[Number(cfv.dataset.navCandSave)];
-   if(c)api('/api/nav/save',{method:'POST',body:JSON.stringify({car:state.car,name:c.name,address:c.formatted_address||c.address||c.name,lat:c.lat,lon:c.lon,source:c.source||'amap',is_favorite:true})}).then(res=>{if(state.navData)state.navData.favorites=res.favorites;toast(`Favorited “${c.name}”`);$('#view').innerHTML=renderNavView();}).catch(err=>toast(err.message));
+   if(c)api('/api/nav/save',{method:'POST',body:JSON.stringify({car:state.car,name:c.name,address:c.formatted_address||c.address||c.name,lat:c.lat,lon:c.lon,source:c.source||'amap',is_favorite:true})}).then(res=>{if(state.navData)state.navData.favorites=res.favorites;toast(`Favorited “${c.name}”`);$('#view').innerHTML=renderNavView();mountNavMap(false);}).catch(err=>toast(err.message));
    return;
   }
   const rs=e.target.closest('[data-nav-rec-send]');
@@ -4101,7 +4245,7 @@ document.addEventListener('click',async e=>{
   const rfv=e.target.closest('[data-nav-rec-save]');
   if(rfv){
    const r=state.navAiRecs[Number(rfv.dataset.navRecSave)];
-   if(r)api('/api/nav/save',{method:'POST',body:JSON.stringify({car:state.car,name:r.name,address:r.address||r.name,lat:r.lat,lon:r.lon,source:r.source||'ai',is_favorite:true})}).then(res=>{if(state.navData)state.navData.favorites=res.favorites;toast(`Favorited “${r.name}”`);$('#view').innerHTML=renderNavView();}).catch(err=>toast(err.message));
+   if(r)api('/api/nav/save',{method:'POST',body:JSON.stringify({car:state.car,name:r.name,address:r.address||r.name,lat:r.lat,lon:r.lon,source:r.source||'ai',is_favorite:true})}).then(res=>{if(state.navData)state.navData.favorites=res.favorites;toast(`Favorited “${r.name}”`);$('#view').innerHTML=renderNavView();mountNavMap(false);}).catch(err=>toast(err.message));
    return;
   }
   const fs=e.target.closest('[data-nav-fav-send]');
@@ -4109,25 +4253,32 @@ document.addEventListener('click',async e=>{
   const star=e.target.closest('[data-nav-star]');
   if(star){
    const f=(state.navData?.favorites||[]).find(x=>x.id===Number(star.dataset.navStar));
-   if(f)api('/api/nav/save',{method:'POST',body:JSON.stringify({car:state.car,id:f.id,is_favorite:!f.is_favorite})}).then(res=>{if(state.navData)state.navData.favorites=res.favorites;toast(f.is_favorite?'Removed from favorites':'Added to favorites');$('#view').innerHTML=renderNavView();}).catch(err=>toast(err.message));
+   if(f)api('/api/nav/save',{method:'POST',body:JSON.stringify({car:state.car,id:f.id,is_favorite:!f.is_favorite})}).then(res=>{if(state.navData)state.navData.favorites=res.favorites;toast(f.is_favorite?'Removed from favorites':'Added to favorites');$('#view').innerHTML=renderNavView();mountNavMap(false);}).catch(err=>toast(err.message));
    return;
   }
   const ed=e.target.closest('[data-nav-edit]');
-  if(ed){state.navEditingId=Number(ed.dataset.navEdit);$('#view').innerHTML=renderNavView();$('#nav-rename-input')?.focus();return;}
-  if(e.target.closest('#nav-rename-cancel')){state.navEditingId=null;$('#view').innerHTML=renderNavView();return;}
+  if(ed){state.navEditingId=Number(ed.dataset.navEdit);$('#view').innerHTML=renderNavView();mountNavMap(false);$('#nav-rename-input')?.focus();return;}
+  if(e.target.closest('#nav-rename-cancel')){state.navEditingId=null;$('#view').innerHTML=renderNavView();mountNavMap(false);return;}
   const rsv=e.target.closest('[data-nav-rename-save]');
   if(rsv){
    const id=Number(rsv.dataset.navRenameSave),name=($('#nav-rename-input')?.value||'').trim();
    if(!name){toast('Please enter a new name');return;}
-   api('/api/nav/save',{method:'POST',body:JSON.stringify({car:state.car,id,name})}).then(res=>{state.navEditingId=null;if(state.navData)state.navData.favorites=res.favorites;toast('Destination renamed');$('#view').innerHTML=renderNavView();}).catch(err=>toast(err.message));
+   api('/api/nav/save',{method:'POST',body:JSON.stringify({car:state.car,id,name})}).then(res=>{state.navEditingId=null;if(state.navData)state.navData.favorites=res.favorites;toast('Destination renamed');$('#view').innerHTML=renderNavView();mountNavMap(false);}).catch(err=>toast(err.message));
    return;
   }
   const dl=e.target.closest('[data-nav-del]');
   if(dl){
    const id=Number(dl.dataset.navDel);
-   api('/api/nav/delete',{method:'POST',body:JSON.stringify({car:state.car,id})}).then(res=>{if(state.navData)state.navData.favorites=res.favorites;toast('Destination deleted');$('#view').innerHTML=renderNavView();}).catch(err=>toast(err.message));
+   api('/api/nav/delete',{method:'POST',body:JSON.stringify({car:state.car,id})}).then(res=>{if(state.navData)state.navData.favorites=res.favorites;toast('Destination deleted');$('#view').innerHTML=renderNavView();mountNavMap(false);}).catch(err=>toast(err.message));
    return;
   }
+  if(e.target.closest('#nav-rename-input'))return;
+  const cp=e.target.closest('[data-nav-cand-preview]');
+  if(cp){const i=Number(cp.dataset.navCandPreview),c=state.navCandidates[i];if(c)setNavPreview(c,`cand:${i}`);return;}
+  const fp=e.target.closest('[data-nav-fav-preview]');
+  if(fp){const id=Number(fp.dataset.navFavPreview),f=(state.navData?.favorites||[]).find(x=>x.id===id);if(f)setNavPreview(f,`fav:${id}`);return;}
+  const rp=e.target.closest('[data-nav-rec-preview]');
+  if(rp){const i=Number(rp.dataset.navRecPreview),r=state.navAiRecs[i];if(r)setNavPreview(r,`rec:${i}`);return;}
  }
 });
 document.addEventListener('input',e=>{
@@ -4189,13 +4340,14 @@ document.addEventListener('submit',async e=>{
   e.preventDefault();
   const q=($('#nav-query-input')?.value||'').trim();
   if(!q){toast('Please enter a place or address');return;}
-  state.navQuery=q;state.navResolving=true;$('#view').innerHTML=renderNavView();
+  state.navQuery=q;state.navResolving=true;$('#view').innerHTML=renderNavView();mountNavMap(false);
   try{
    const res=await api('/api/nav/resolve',{method:'POST',body:JSON.stringify({car:state.car,query:q})});
    state.navCandidates=res.candidates||[];
+   if(state.navCandidates.length)state.navPreview={...state.navCandidates[0],_key:'cand:0'};
    if(!state.navCandidates.length)toast('No exact POI match; click Send Text Directly instead');
   }catch(err){toast(err.message||'Place lookup failed');}
-  finally{state.navResolving=false;if(state.view==='nav')$('#view').innerHTML=renderNavView();}
+  finally{state.navResolving=false;if(state.view==='nav'){$('#view').innerHTML=renderNavView();mountNavMap(false);}}
   return;
  }
  if(e.target.id==='nav-new-form'){
@@ -4212,8 +4364,9 @@ document.addEventListener('submit',async e=>{
    }catch{}
    const res=await api('/api/nav/save',{method:'POST',body:JSON.stringify({car:state.car,name,address:fullAddr,lat,lon,source:src,is_favorite:true})});
    if(state.navData)state.navData.favorites=res.favorites;
+   if(res.item?.lat!=null)state.navPreview={...res.item,formatted_address:res.item.address,_key:'fav:'+res.item.id};
    state.navShowNew=false;toast(`Created & favorited “${name}”`);
-   if(state.view==='nav')$('#view').innerHTML=renderNavView();
+   if(state.view==='nav'){$('#view').innerHTML=renderNavView();mountNavMap(false);}
   });
   return;
  }

@@ -460,6 +460,25 @@ button.driving-hour-cell:focus-visible,button.driving-hour-cell:hover{outline:1p
 .nav-star-btn{padding:6px 9px;border-radius:9px;border:1px solid #303746;background:#171c26;color:#94a3b8;cursor:pointer;font-size:13px;line-height:1}
 .nav-star-btn.is-on{border-color:rgba(251,191,36,.48);background:rgba(251,191,36,.14);color:#fbbf24}
 .nav-new-form{padding:12px 14px;border-radius:12px;background:#0f141c;border:1px dashed #384357;display:grid;gap:10px}
+.nav-map-panel{padding:18px;display:grid;gap:12px}
+.nav-map-box{height:380px;cursor:crosshair}
+@media(max-width:720px){.nav-map-box{height:300px}}
+.nav-preview-bar{padding:12px 14px;border-radius:12px;background:rgba(15,23,42,.72);border:1px solid rgba(56,189,248,.38);display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}
+.nav-preview-meta{display:grid;gap:3px;min-width:0;flex:1 1 260px}
+.nav-preview-meta strong{font-size:14.5px;color:#e0f2fe;display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}
+.nav-preview-meta small{font-size:12px;color:#94a3b8;word-break:break-word}
+.nav-item.is-preview{border-color:#38bdf8;box-shadow:0 0 0 1px rgba(56,189,248,.36)}
+.nav-item-clickable{cursor:pointer}
+.nav-pin-wrap{background:transparent!important;border:0!important}
+.nav-pin{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:50%;font-size:13px;font-weight:700;color:#0f172a;box-shadow:0 4px 12px rgba(0,0,0,.45);border:2px solid #fff}
+.nav-pin.is-car{background:#38bdf8;color:#082f49}
+.nav-pin.is-fav{background:#fbbf24;color:#451a03}
+.nav-pin.is-preview{background:#e82127;color:#fff;transform:scale(1.16)}
+.nav-map-legend{display:flex;flex-wrap:wrap;gap:12px;align-items:center;font-size:12px;color:#94a3b8}
+.nav-dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:4px;border:1.5px solid #fff;vertical-align:middle}
+.nav-dot.is-car{background:#38bdf8}
+.nav-dot.is-fav{background:#fbbf24}
+.nav-dot.is-preview{background:#e82127}
 .ctrl-shell{display:grid;gap:18px}
 .ctrl-hero-grid{display:grid;grid-template-columns:minmax(290px,360px) minmax(0,1fr);gap:16px;align-items:stretch}
 .ctrl-car-stage{padding:16px;background:radial-gradient(circle at 50% 45%,#1d222d 0%,#12151c 75%);border:1px solid #2b313e;border-radius:16px;display:grid;gap:10px;position:relative;overflow:hidden}

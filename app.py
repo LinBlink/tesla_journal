@@ -1192,7 +1192,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             except psycopg.Error:
                 return self.respond({'error': 'data_unavailable'}, 503)
-        if path not in ('/api/login','/api/logout','/api/ai/chat','/api/ai/chat/clear','/api/ai/insight','/api/ai/drive-name','/api/drive-name','/api/nav/resolve','/api/nav/recommend','/api/nav/save','/api/nav/delete','/api/nav/send','/api/control/unlock','/api/control/lock','/api/control/face/enroll-auth','/api/control/face/enroll','/api/control/face/delete','/api/control/face/verify','/api/control/command','/api/control/sync','/api/control/oauth-start','/api/control/oauth-exchange','/api/automation/design','/api/automation/resolve-place','/api/automation/dry-run','/api/automation/save','/api/automation/status','/api/automation/delete','/api/automation/run','/api/automation/notify-save','/api/automation/notify-test'):return self.respond({'error':'未找到接口'},404)
+        if path not in ('/api/login','/api/logout','/api/ai/chat','/api/ai/chat/clear','/api/ai/insight','/api/ai/drive-name','/api/drive-name','/api/nav/resolve','/api/nav/regeo','/api/nav/recommend','/api/nav/save','/api/nav/delete','/api/nav/send','/api/control/unlock','/api/control/lock','/api/control/face/enroll-auth','/api/control/face/enroll','/api/control/face/delete','/api/control/face/verify','/api/control/command','/api/control/sync','/api/control/oauth-start','/api/control/oauth-exchange','/api/automation/design','/api/automation/resolve-place','/api/automation/dry-run','/api/automation/save','/api/automation/status','/api/automation/delete','/api/automation/run','/api/automation/notify-save','/api/automation/notify-test'):return self.respond({'error':'未找到接口'},404)
         # Only same-origin browser requests may change the local session.
         origin=self.headers.get('Origin')
         if origin and urlsplit(origin).netloc!=self.headers.get('Host'):return self.respond({'error':'请求来源不匹配'},403)
@@ -1202,7 +1202,7 @@ class Handler(BaseHTTPRequestHandler):
             size=int(self.headers.get('Content-Length','0'))
             if size<0 or size>65536:return self.respond({'error':'无效请求'},400)
             body=self.rfile.read(size) if size else b'{}'
-            if path in ('/api/nav/resolve','/api/nav/recommend'):
+            if path in ('/api/nav/resolve','/api/nav/regeo','/api/nav/recommend'):
                 return self.proxy_ai('POST',body)
             code,res=self.fetch_collector_control('POST','/nav/'+path.split('/')[-1],body)
             return self.respond(res,code)

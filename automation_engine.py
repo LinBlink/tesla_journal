@@ -117,6 +117,53 @@ def gcj02_to_wgs84(lat, lon):
     return round(lat - dlat, 6), round(lon - dlon, 6)
 
 
+def wgs84_to_gcj02(lat, lon):
+    """Convert Tesla WGS-84 coordinates into Amap GCJ-02 coordinates."""
+    if _out_of_china(lat, lon):
+        return lat, lon
+    a = 6378245.0
+    ee = 0.00669342162296594323
+    dlat = _transform_lat(lon - 105.0, lat - 35.0)
+    dlon = _transform_lon(lon - 105.0, lat - 35.0)
+    radlat = lat / 180.0 * math.pi
+    magic = 1 - ee * math.sin(radlat) ** 2
+    sqrtmagic = math.sqrt(magic)
+    dlat = (dlat * 180.0) / ((a * (1 - ee)) / (magic * sqrtmagic) * math.pi)
+    dlon = (dlon * 180.0) / (a / sqrtmagic * math.cos(radlat) * math.pi)
+    return round(lat + dlat, 6), round(lon + dlon, 6)
+
+
+def regeo_place(wgs_lat, wgs_lon):
+    """Reverse-geocode a WGS-84 map point via Amap into a readable place name and address."""
+    lat, lon = float(wgs_lat), float(wgs_lon)
+    glat, glon = wgs84_to_gcj02(lat, lon)
+    key = os.environ.get('AMAP_WEB_SERVICE_KEY', '') or AMAP_KEY
+    fallback = f'地图选点 ({lat:.5f}, {lon:.5f})'
+    if not key:
+        return {'name': fallback, 'address': fallback, 'lat': round(lat, 6), 'lon': round(lon, 6), 'source': 'map_pick'}
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        url = 'https://restapi.amap.com/v3/geocode/regeo?' + urllib.parse.urlencode({
+            'key': key, 'location': f'{glon:.6f},{glat:.6f}', 'extensions': 'all', 'radius': 300,
+        })
+        with opener.open(url, timeout=6) as r:
+            rj = json.load(r)
+        rg = rj.get('regeocode') or {}
+        pois = rg.get('pois') or []
+        formatted = str(rg.get('formatted_address') or '').strip()
+        poi_name = str(pois[0].get('name') or '').strip() if pois else ''
+        name = poi_name or (formatted.split('号')[0] + '号' if '号' in formatted else formatted) or fallback
+        return {
+            'name': name[:60],
+            'address': formatted or name or fallback,
+            'lat': round(lat, 6),
+            'lon': round(lon, 6),
+            'source': 'map_pick',
+        }
+    except Exception:
+        return {'name': fallback, 'address': fallback, 'lat': round(lat, 6), 'lon': round(lon, 6), 'source': 'map_pick'}
+
+
 def haversine_m(lat1, lon1, lat2, lon2):
     """Return distance in meters between two WGS-84 coordinate pairs."""
     p1, p2 = math.radians(lat1), math.radians(lat2)

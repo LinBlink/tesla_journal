@@ -1264,6 +1264,13 @@ class Handler(BaseHTTPRequestHandler):
                     )
                     return self.send_json({'ok': True, 'query': query_txt, 'candidates': cands})
 
+                if url.path == '/nav/regeo':
+                    lat = body.get('lat'); lon = body.get('lon')
+                    if lat is None or lon is None:
+                        return self.send_json({'error': '缺少坐标参数'}, 400)
+                    place = automation_engine.regeo_place(float(lat), float(lon))
+                    return self.send_json({'ok': True, 'place': place})
+
                 if url.path == '/nav/recommend':
                     snap = automation_engine.build_vehicle_snapshot(c, car_id)
                     cur_lat = snap.get('latitude')
