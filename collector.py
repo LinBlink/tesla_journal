@@ -1,5 +1,5 @@
 """Official China Fleet API collector and password-gated vehicle control worker."""
-import os,json,time,base64,sys,ssl,hmac,hashlib,socket,threading,urllib.request,urllib.error
+import os,json,time,math,base64,sys,ssl,hmac,hashlib,socket,threading,urllib.request,urllib.error
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from pathlib import Path
 from datetime import datetime,timezone,timedelta
@@ -203,13 +203,153 @@ def ensure_control_schema(c):
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
  );
  CREATE INDEX IF NOT EXISTS control_logs_car_time ON control_logs(car_id,created_at DESC,id DESC);
+ CREATE TABLE IF NOT EXISTS control_faces(
+  id BIGSERIAL PRIMARY KEY,label TEXT NOT NULL DEFAULT '车主本人',
+  descriptors JSONB NOT NULL,sample_count INTEGER NOT NULL DEFAULT 1,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),last_used_at TIMESTAMPTZ
+ );
+ CREATE TABLE IF NOT EXISTS nav_favorites(
+  id BIGSERIAL PRIMARY KEY,car_id BIGINT NOT NULL DEFAULT 1,
+  name TEXT NOT NULL,address TEXT NOT NULL DEFAULT '',
+  latitude DOUBLE PRECISION,longitude DOUBLE PRECISION,
+  source TEXT NOT NULL DEFAULT 'manual',is_favorite BOOLEAN NOT NULL DEFAULT true,
+  use_count INTEGER NOT NULL DEFAULT 0,last_sent_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+ );
+ CREATE INDEX IF NOT EXISTS nav_favorites_car_idx ON nav_favorites(car_id,is_favorite DESC,use_count DESC,id DESC);
  DO $grant$
  BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname='journal_reader') THEN
-   GRANT SELECT ON control_logs TO journal_reader;
+   GRANT SELECT ON control_logs,control_faces,nav_favorites TO journal_reader;
   END IF;
  END;
  $grant$;''')
+
+FACE_MATCH_THRESHOLD=0.50
+
+def _norm_descriptor(vec):
+ if not isinstance(vec,list) or len(vec)!=128:raise ValueError('无效的人脸特征向量')
+ vals=[float(x) for x in vec]
+ if not all(math.isfinite(x) for x in vals):raise ValueError('人脸特征数据无效')
+ norm=math.sqrt(sum(x*x for x in vals))
+ if norm<0.2 or norm>5.0:raise ValueError('人脸特征质量不足，请重新采集')
+ return [round(x/norm,6) for x in vals]
+
+def face_status(c):
+ rows=c.execute('SELECT id,label,sample_count,created_at,last_used_at FROM control_faces ORDER BY id').fetchall()
+ return {
+  'enrolled_count':len(rows),
+  'profiles':[{
+   'id':r['id'],'label':r['label'],'sample_count':r['sample_count'],
+   'created_at':r['created_at'].isoformat(),
+   'last_used_at':r['last_used_at'].isoformat() if r['last_used_at'] else None,
+  } for r in rows]
+ }
+
+def face_enroll(c,label,descriptors):
+ if not isinstance(descriptors,list) or not (1<=len(descriptors)<=6):
+  return 400,{'ok':False,'error':'invalid_samples','message':'请采集 1 到 6 组有效人脸样本'}
+ try:
+  clean_vecs=[_norm_descriptor(v) for v in descriptors]
+ except (TypeError,ValueError) as e:
+  return 400,{'ok':False,'error':'invalid_descriptor','message':str(e)}
+ clean_label=(str(label or '车主本人').strip()[:32]) or '车主本人'
+ row=c.execute('INSERT INTO control_faces(label,descriptors,sample_count) VALUES(%s,%s,%s) RETURNING id,label,sample_count,created_at',(clean_label,Jsonb(clean_vecs),len(clean_vecs))).fetchone()
+ st=face_status(c)
+ return 200,{'ok':True,'profile':{'id':row['id'],'label':row['label'],'sample_count':row['sample_count'],'created_at':row['created_at'].isoformat()},**st}
+
+def face_delete(c,face_id):
+ row=c.execute('DELETE FROM control_faces WHERE id=%s RETURNING id',(int(face_id),)).fetchone()
+ if not row:return 404,{'ok':False,'error':'face_not_found','message':'未找到该人脸档案'}
+ return 200,{'ok':True,**face_status(c)}
+
+def nav_list(c,carid):
+ ensure_control_schema(c)
+ favs=c.execute('SELECT id,car_id,name,address,latitude AS lat,longitude AS lon,source,is_favorite,use_count,last_sent_at,created_at,updated_at FROM nav_favorites WHERE car_id=%s ORDER BY is_favorite DESC,use_count DESC,updated_at DESC,id DESC',(carid,)).fetchall()
+ hist=c.execute("SELECT id,command,params,status,ok,reason,created_at FROM control_logs WHERE car_id=%s AND command IN ('navigation_gps_request','share') ORDER BY id DESC LIMIT 12",(carid,)).fetchall()
+ lat,lon=latest_coords(c,carid)
+ st=c.execute('SELECT state FROM states WHERE car_id=%s ORDER BY start_date DESC LIMIT 1',(carid,)).fetchone()
+ return {
+  'favorites':[{**r,'last_sent_at':r['last_sent_at'].isoformat() if r['last_sent_at'] else None,'created_at':r['created_at'].isoformat(),'updated_at':r['updated_at'].isoformat()} for r in favs],
+  'history':[{**r,'created_at':r['created_at'].isoformat()} for r in hist],
+  'car_coords':{'lat':lat,'lon':lon},
+  'online_state':(st or {}).get('state','unknown'),
+ }
+
+def nav_save(c,carid,data):
+ ensure_control_schema(c)
+ item_id=int(data.get('id') or 0)
+ if item_id>0:
+  cur=c.execute('SELECT * FROM nav_favorites WHERE id=%s AND car_id=%s',(item_id,carid)).fetchone()
+  if not cur:return 404,{'ok':False,'error':'not_found','message':'未找到该目的地'}
+  name=(str(data['name']).strip()[:80] if 'name' in data else cur['name'])
+  if not name:return 400,{'ok':False,'error':'invalid_name','message':'目的地名称不能为空'}
+  address=(str(data['address']).strip()[:200] if 'address' in data else cur['address'])
+  lat=float(data['lat']) if data.get('lat') is not None else cur['latitude']
+  lon=float(data['lon']) if data.get('lon') is not None else cur['longitude']
+  is_fav=bool(data['is_favorite']) if 'is_favorite' in data else cur['is_favorite']
+  row=c.execute('UPDATE nav_favorites SET name=%s,address=%s,latitude=%s,longitude=%s,is_favorite=%s,updated_at=now() WHERE id=%s AND car_id=%s RETURNING id,car_id,name,address,latitude AS lat,longitude AS lon,source,is_favorite,use_count,last_sent_at,created_at,updated_at',(name,address,lat,lon,is_fav,item_id,carid)).fetchone()
+ else:
+  name=str(data.get('name') or '').strip()[:80]
+  if not name:return 400,{'ok':False,'error':'invalid_name','message':'请填写目的地名称'}
+  address=str(data.get('address') or name).strip()[:200]
+  lat=float(data['lat']) if data.get('lat') not in (None,'') else None
+  lon=float(data['lon']) if data.get('lon') not in (None,'') else None
+  source=str(data.get('source') or 'manual')[:32]
+  is_fav=bool(data.get('is_favorite',True))
+  row=c.execute('INSERT INTO nav_favorites(car_id,name,address,latitude,longitude,source,is_favorite) VALUES(%s,%s,%s,%s,%s,%s,%s) RETURNING id,car_id,name,address,latitude AS lat,longitude AS lon,source,is_favorite,use_count,last_sent_at,created_at,updated_at',(carid,name,address,lat,lon,source,is_fav)).fetchone()
+ item={**row,'last_sent_at':row['last_sent_at'].isoformat() if row['last_sent_at'] else None,'created_at':row['created_at'].isoformat(),'updated_at':row['updated_at'].isoformat()}
+ return 200,{'ok':True,'item':item,**nav_list(c,carid)}
+
+def nav_delete(c,carid,item_id):
+ ensure_control_schema(c)
+ row=c.execute('DELETE FROM nav_favorites WHERE id=%s AND car_id=%s RETURNING id',(int(item_id),carid)).fetchone()
+ if not row:return 404,{'ok':False,'error':'not_found','message':'未找到该目的地'}
+ return 200,{'ok':True,**nav_list(c,carid)}
+
+def nav_send(c,carid,data):
+ ensure_control_schema(c)
+ lat=data.get('lat');lon=data.get('lon')
+ address=str(data.get('address') or '').strip()[:200]
+ name=str(data.get('name') or '').strip()[:80]
+ fav_id=int(data.get('fav_id') or 0)
+ prefer_addr=bool(data.get('prefer_address'))
+ if not prefer_addr and lat not in (None,'') and lon not in (None,''):
+  cmd='navigation_gps_request'
+  params={'lat':float(lat),'lon':float(lon),'order':1}
+ elif address or name:
+  cmd='share'
+  params={'address':address or name}
+ else:
+  return 400,{'ok':False,'error':'missing_destination','message':'请提供具体地点或坐标'}
+ code,res=execute_control_command(c,carid,cmd,params,auto_wake=True)
+ if not res.get('ok') and cmd=='navigation_gps_request' and (address or name):
+  code,res=execute_control_command(c,carid,'share',{'address':address or name},auto_wake=True)
+ if res.get('ok') and fav_id>0:
+  c.execute('UPDATE nav_favorites SET use_count=use_count+1,last_sent_at=now(),updated_at=now() WHERE id=%s AND car_id=%s',(fav_id,carid))
+ return code,{**res,'destination_name':name or address,'destination_address':address}
+
+def face_verify(c,descriptor):
+ try:
+  probe=_norm_descriptor(descriptor)
+ except (TypeError,ValueError) as e:
+  return 400,{'ok':False,'error':'invalid_descriptor','message':str(e)}
+ rows=c.execute('SELECT id,label,descriptors FROM control_faces ORDER BY id').fetchall()
+ if not rows:
+  return 403,{'ok':False,'enrolled_count':0,'error':'尚未录入授权人脸，请先通过控制密码录入人脸'}
+ best_dist=99.0;best_row=None;best_cos=-1.0
+ for r in rows:
+  for sample in (r['descriptors'] or []):
+   if not isinstance(sample,list) or len(sample)!=128:continue
+   cos=sum(a*float(b) for a,b in zip(probe,sample))
+   dist=math.sqrt(max(0.0,2.0-2.0*cos))
+   if dist<best_dist:best_dist=dist;best_row=r;best_cos=cos
+ sim=max(0,min(99,round(max(0.0,best_cos)*100)))
+ if best_row and best_dist<=FACE_MATCH_THRESHOLD:
+  c.execute('UPDATE control_faces SET last_used_at=now() WHERE id=%s',(best_row['id'],))
+  return 200,{'ok':True,'matched':True,'profile_id':best_row['id'],'label':best_row['label'],'distance':round(best_dist,4),'similarity':sim,'enrolled_count':len(rows)}
+ time.sleep(.3)
+ return 403,{'ok':False,'matched':False,'distance':round(best_dist,4),'similarity':sim,'enrolled_count':len(rows),'error':f'人脸未匹配（相似度 {sim}%），请正对镜头并保持光线充足重试'}
 
 def proxy_reachable():
  try:
@@ -247,6 +387,7 @@ def control_status(c,carid):
   resp=fs['payload'].get('response',fs['payload'])
   key_paired=bool(resp.get('key_paired_vins'))
  logs=c.execute('SELECT id,command,params,status,ok,reason,created_at FROM control_logs WHERE car_id=%s ORDER BY id DESC LIMIT 20',(carid,)).fetchall()
+ fs_info=face_status(c)
  return {
   'token_ok':token_ok,'scopes':scopes,
   'has_vehicle_cmds':'vehicle_cmds' in scopes,
@@ -254,6 +395,8 @@ def control_status(c,carid):
   'key_paired':key_paired,'proxy_ok':proxy_reachable(),
   'oauth_bridge_ready':bool(OAUTH_BRIDGE_URL and OAUTH_BRIDGE_SECRET),
   'server_time':now().isoformat(),
+  'face_enrolled_count':fs_info['enrolled_count'],
+  'face_profiles':fs_info['profiles'],
   'history':[{**r,'created_at':r['created_at'].isoformat()} for r in logs],
  }
 
@@ -396,11 +539,36 @@ class ControlHandler(BaseHTTPRequestHandler):
   u=urlsplit(self.path);q=parse_qs(u.query);carid=int(q.get('car',['1'])[0] or 1)
   if u.path=='/status':
    with connect() as c:return self._send(200,control_status(c,carid))
+  if u.path=='/face/status':
+   with connect() as c:return self._send(200,face_status(c))
+  if u.path=='/nav/list':
+   with connect() as c:return self._send(200,nav_list(c,carid))
   return self._send(404,{'error':'not_found'})
  def do_POST(self):
   u=urlsplit(self.path);n=int(self.headers.get('Content-Length','0') or 0)
   try:data=json.loads(self.rfile.read(min(n,65536)) or b'{}')
   except (ValueError,UnicodeDecodeError):return self._send(400,{'error':'invalid_json'})
+  if u.path=='/nav/save':
+   carid=int(data.get('car') or 1)
+   with connect() as c:code,res=nav_save(c,carid,data)
+   return self._send(code,res)
+  if u.path=='/nav/delete':
+   carid=int(data.get('car') or 1)
+   with connect() as c:code,res=nav_delete(c,carid,data.get('id') or 0)
+   return self._send(code,res)
+  if u.path=='/nav/send':
+   carid=int(data.get('car') or 1)
+   with connect() as c:code,res=nav_send(c,carid,data)
+   return self._send(code,res)
+  if u.path=='/face/enroll':
+   with connect() as c:code,res=face_enroll(c,data.get('label'),data.get('descriptors'))
+   return self._send(code,res)
+  if u.path=='/face/delete':
+   with connect() as c:code,res=face_delete(c,data.get('id') or 0)
+   return self._send(code,res)
+  if u.path=='/face/verify':
+   with connect() as c:code,res=face_verify(c,data.get('descriptor'))
+   return self._send(code,res)
   if u.path=='/command':
    carid=int(data.get('car') or 1)
    with connect() as c:code,res=execute_control_command(c,carid,data.get('command',''),data.get('params'))

@@ -1254,6 +1254,116 @@ class Handler(BaseHTTPRequestHandler):
                     loc = automation_engine.resolve_location(c, name, bias_lat=snap.get('latitude'), bias_lon=snap.get('longitude'))
                     return self.send_json({'ok': True, 'location': loc})
 
+                if url.path == '/nav/resolve':
+                    query_txt = str(body.get('query') or '').strip()
+                    if not query_txt:
+                        return self.send_json({'error': '请输入具体地点或地址关键词'}, 400)
+                    snap = automation_engine.build_vehicle_snapshot(c, car_id)
+                    cands = automation_engine.resolve_place_candidates(
+                        c, query_txt, bias_lat=snap.get('latitude'), bias_lon=snap.get('longitude'), limit=6
+                    )
+                    return self.send_json({'ok': True, 'query': query_txt, 'candidates': cands})
+
+                if url.path == '/nav/recommend':
+                    snap = automation_engine.build_vehicle_snapshot(c, car_id)
+                    cur_lat = snap.get('latitude')
+                    cur_lon = snap.get('longitude')
+                    now_bj = datetime.now(automation_engine.ZONE)
+                    wd = now_bj.isoweekday()
+                    hr = now_bj.hour
+                    rows = c.execute(
+                        '''SELECT COALESCE(NULLIF(trim(d.custom_name),''), gb.name, b.name, split_part(b.display_name,',',1)) AS dest_name,
+                                  COALESCE(b.display_name, gb.name, '') AS full_address,
+                                  round(COALESCE(b.latitude, gb.latitude)::numeric, 6)::double precision AS lat,
+                                  round(COALESCE(b.longitude, gb.longitude)::numeric, 6)::double precision AS lon,
+                                  count(*) AS trips,
+                                  count(*) FILTER (WHERE EXTRACT(ISODOW FROM d.start_date AT TIME ZONE 'Asia/Shanghai') = %s) AS weekday_trips,
+                                  count(*) FILTER (WHERE abs(EXTRACT(HOUR FROM d.start_date AT TIME ZONE 'Asia/Shanghai') - %s) <= 2) AS hour_trips,
+                                  max(d.end_date) AS last_at,
+                                  round(avg(d.distance)::numeric, 1)::double precision AS avg_km
+                           FROM drives d
+                           LEFT JOIN addresses b ON b.id = d.end_address_id
+                           LEFT JOIN geofences gb ON gb.id = d.end_geofence_id
+                           WHERE d.car_id = %s AND d.end_date IS NOT NULL
+                             AND COALESCE(b.latitude, gb.latitude) IS NOT NULL
+                             AND COALESCE(b.longitude, gb.longitude) IS NOT NULL
+                             AND COALESCE(NULLIF(trim(d.custom_name),''), gb.name, b.name, b.display_name) IS NOT NULL
+                           GROUP BY 1, 2, 3, 4
+                           ORDER BY trips DESC, last_at DESC
+                           LIMIT 25''',
+                        (wd, hr, car_id),
+                    ).fetchall()
+                    candidates = []
+                    for r in rows:
+                        dist_m = round(automation_engine.haversine_m(cur_lat, cur_lon, r['lat'], r['lon'])) if (cur_lat is not None and cur_lon is not None) else None
+                        if dist_m is not None and dist_m < 220:
+                            continue
+                        score = int(r['trips']) + int(r['weekday_trips']) * 1.5 + int(r['hour_trips']) * 2.5
+                        reasons = [f"近期前往 {r['trips']} 次"]
+                        if r['hour_trips']:
+                            reasons.append(f"相近时段 {r['hour_trips']} 次")
+                        if dist_m is not None:
+                            reasons.append(f"距当前 {dist_m/1000:.1f} km" if dist_m >= 1000 else f"距当前 {dist_m} m")
+                        candidates.append({
+                            'name': r['dest_name'],
+                            'address': r['full_address'] or r['dest_name'],
+                            'lat': r['lat'],
+                            'lon': r['lon'],
+                            'trips': int(r['trips']),
+                            'distance_m': dist_m,
+                            'avg_km': float(r['avg_km'] or 0),
+                            'score': score,
+                            'reason': ' · '.join(reasons),
+                            'source': 'history',
+                        })
+                    candidates.sort(key=lambda x: x['score'], reverse=True)
+                    top = candidates[:6]
+                    ai_model = None
+                    source_kind = 'history'
+                    if top and OPEN_ROUTER_API_KEY and not query_quota().get('quota_exceeded'):
+                        try:
+                            summary_rows = [
+                                {
+                                    'idx': i,
+                                    'name': it['name'],
+                                    'address': it['address'],
+                                    'trips': it['trips'],
+                                    'distance_m': it['distance_m'],
+                                    'stats': it['reason'],
+                                }
+                                for i, it in enumerate(top)
+                            ]
+                            sys_p = (
+                                "你是车载出行导航推荐助手。根据用户当前时间（北京时间）、车辆当前位置及历史常去目的地统计，"
+                                "精选最多5个最可能前往的目的地并给出简短自然的中文推荐理由。只输出JSON："
+                                '{"recommendations":[{"idx":0,"name":"显示名称","reason":"15-30字推荐理由"}]}'
+                            )
+                            user_p = json.dumps({
+                                'now_bj': now_bj.strftime('%Y-%m-%d %H:%M 星期%w'),
+                                'battery_level': snap.get('battery_level'),
+                                'destinations': summary_rows,
+                            }, ensure_ascii=False)
+                            txt, served = call_openrouter(sys_p, [{'role': 'user', 'content': user_p}], max_tokens=500)
+                            parsed = automation_engine.extract_json_object(txt)
+                            recs = []
+                            for rec in (parsed.get('recommendations') or []):
+                                idx = int(rec.get('idx', -1))
+                                if 0 <= idx < len(top):
+                                    base = dict(top[idx])
+                                    if rec.get('name'):
+                                        base['name'] = str(rec['name']).strip()[:60]
+                                    if rec.get('reason'):
+                                        base['reason'] = str(rec['reason']).strip()[:80]
+                                    base['source'] = 'ai'
+                                    recs.append(base)
+                            if recs:
+                                top = recs[:5]
+                                ai_model = served
+                                source_kind = 'ai'
+                        except Exception as ex:
+                            print('Nav AI recommend fallback:', type(ex).__name__, str(ex)[:120], flush=True)
+                    return self.send_json({'ok': True, 'source': source_kind, 'model': ai_model, 'recommendations': top[:5]})
+
                 if url.path == '/automation/dry-run':
                     rule_id = body.get('id')
                     if rule_id:

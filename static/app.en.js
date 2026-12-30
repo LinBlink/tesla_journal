@@ -14,8 +14,9 @@ const icons={overview:'M3 3h6v6H3z M15 3h6v6h-6z M3 15h6v6H3z M15 15h6v6h-6z',co
 const icon=name=>`<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${icons[name]||icons.info}"/></svg>`;
 const sections={
  overview:{name:'Overview',title:'Overview',description:'Your vehicle, energy and journeys at a glance.'},
- control:{name:'Controls',title:'Remote Control Center',description:'Control password required to unlock doors, climate, charging, media, navigation and system settings.'},
- automation:{name:'Automation',title:'AI Automation Center',description:'Control password required; describe your automation in plain language, review the AI workflow, and run automatically on schedule.'},
+ nav:{name:'Quick Nav',title:'Quick In-Car Navigation',description:'No face lock required — search places, send navigation to your car, manage favorites, and get AI trip suggestions.'},
+ control:{name:'Controls',title:'Remote Control Center',description:'Face recognition unlock required to manage locks, climate, charging, media, navigation, and settings.'},
+ automation:{name:'Automation',title:'AI Automation Center',description:'Face recognition unlock required to design AI workflows, review rules, and run scheduled commands.'},
  assistant:{name:'AI Assistant',title:'AI Vehicle Assistant',description:'Periodic vehicle status, history, trip and charging insights with live Q&A.'},
  alerts:{name:'Alerts',title:'Vehicle alerts',description:'Review vehicle fault notices, driving events and safety alerts in one place.'},
  drives:{name:'Drives',title:'Drives',description:'Review distance, duration, speed and samples from every drive.',empty:'No drives yet',hint:'Your drive details will appear here after a trip.',columns:[['id','ID'],['custom_name','Trip name'],['drive_score','AI score'],['start_date','Departure time'],['start_location','Origin'],['end_location','Destination'],['distance','Distance'],['rated_range_achievement','Rated range achievement'],['duration_min','Duration'],['speed_max','Max speed'],['end_date','State']]},
@@ -29,7 +30,7 @@ const sections={
  payback:{name:'Payback',title:'VehiclePayback',description:'Payback progress & breakdown at ¥350k vehicle cost and ¥1.5/km.'},
  listening:{name:'Listening',title:'Media Playback History',description:'Review tracks, artists, audio sources and drive associations.'}
 };
-const state={cars:[],labels:{},car:null,view:'overview',drivingHoursPeriod:'day',page:1,size:25,q:'',from:'',to:'',metric:'battery_level',mapMode:'dark',routeDrive:'latest',routeView:'track',heatmap:null,batteryHealth:null,listeningData:null,listeningQuery:'',alertsExpanded:true,alertsFilter:'all',alertsQuery:'',demoDoors:false,hide2dLabels:false,controlUnlocked:false,controlData:null,controlTab:'security',controlSeat:0,controlLastResult:null,controlOAuthState:'',controlOAuthUrl:'',autoData:null,autoDraft:null,autoDraftId:null,autoPrompt:'',autoDesigner:'',autoModel:'',autoDryRun:null,autoDesigning:false,tpmsVisible:{tpms_pressure_fl:true,tpms_pressure_fr:true,tpms_pressure_rl:true,tpms_pressure_rr:true,outside_temp:true},summary:null,series:{points:[],total:0},records:null,epoch:0,detailEpoch:0};
+const state={cars:[],labels:{},car:null,view:'overview',drivingHoursPeriod:'day',page:1,size:25,q:'',from:'',to:'',metric:'battery_level',mapMode:'dark',routeDrive:'latest',routeView:'track',heatmap:null,batteryHealth:null,listeningData:null,listeningQuery:'',alertsExpanded:true,alertsFilter:'all',alertsQuery:'',demoDoors:false,hide2dLabels:false,controlUnlocked:false,controlData:null,controlTab:'security',controlSeat:0,controlLastResult:null,controlOAuthState:'',controlOAuthUrl:'',navData:null,navQuery:'',navCandidates:[],navAiRecs:[],navAiMeta:null,navShowNew:false,navEditingId:null,navFilterFav:false,navResolving:false,navRecommending:false,autoData:null,autoDraft:null,autoDraftId:null,autoPrompt:'',autoDesigner:'',autoModel:'',autoDryRun:null,autoDesigning:false,tpmsVisible:{tpms_pressure_fl:true,tpms_pressure_fr:true,tpms_pressure_rl:true,tpms_pressure_rr:true,outside_temp:true},summary:null,series:{points:[],total:0},records:null,epoch:0,detailEpoch:0};
 let searchTimeout;
 const NAV_GROUPS=Journal.groups;
 const renderSubTabs=Journal.tabs;
@@ -41,7 +42,7 @@ async function api(path,options={}){
  let data;try{data=await r.json();}catch{throw new Error('Unexpected response. Please try again.');}
  if(!r.ok){if(r.status===401 && !path.endsWith('/login'))showLogin();throw new Error(data.message||data.error||'Unable to load data');}return data;
 }
-function showLogin(){state.epoch++;$('#application').hidden=true;$('#login-screen').hidden=false;}
+function showLogin(){stopFaceCamera();state.epoch++;$('#application').hidden=true;$('#login-screen').hidden=false;}
 function query(extra={}){const p=new URLSearchParams({lang:'en',car:String(state.car),...extra});if(state.from)p.set('from',state.from);if(state.to)p.set('to',state.to);return p.toString();}
 function toast(text){$('#toast').textContent=text;$('#toast').hidden=false;setTimeout(()=>$('#toast').hidden=true,3500);}
 function notify(text,error=false){const n=$('#notice');n.textContent=text;n.classList.toggle('error',error);n.hidden=!text;}
@@ -550,8 +551,6 @@ async function loadListeningView(epoch,quiet){
  finally{if(epoch===state.epoch)$('#refresh-button').disabled=false;}
 }
 const drivingHourPeriods={day:'Today',week:'This week',month:'This month',year:'This year'};
-const drivingHourBands={am:'00:00–12:00',pm:'12:00–24:00'};
-let drivingHourBand='am';
 
 function renderDrivingHoursPanel(){
  return `<section class="panel driving-hours" id="driving-hours" aria-labelledby="driving-hours-title">
@@ -586,8 +585,7 @@ function renderDrivingHourGrid(data){
  const dateFormat=new Intl.DateTimeFormat('en-GB',{timeZone:'UTC',month:'short',...(year?{}:{day:'numeric'})});
  const peak=Math.max(0,...data.rows.flatMap(row=>row.hours.map(value=>value??0)));
  const hourText=h=>String(h).padStart(2,'0')+':00';
- const half=h=>h<12?'am':'pm';
- const header=Array.from({length:24},(_,i)=>`<th scope="col" data-hour-half="${half(i)}">${i%3===0?hourText(i):''}</th>`).join('');
+ const header=Array.from({length:24},(_,i)=>`<th scope="col">${i%3===0?hourText(i):''}</th>`).join('');
  function renderCell(dateLabel,value,h){
   if(value===null)return '<span class="driving-hour-cell is-future"></span>';
   const label=`${dateLabel} ${hourText(h)}–${hourText(h+1)} · ${drivingHourDuration(value)}`;
@@ -596,18 +594,16 @@ function renderDrivingHourGrid(data){
  }
  const rows=data.rows.map(row=>{
   const dateLabel=dateFormat.format(new Date(row.date+'T00:00:00Z'));
-  const hours=row.hours.map((value,h)=>`<td data-hour-half="${half(h)}">${renderCell(dateLabel,value,h)}</td>`).join('');
+  const hours=row.hours.map((value,h)=>`<td>${renderCell(dateLabel,value,h)}</td>`).join('');
   return `<tr><th scope="row">${esc(dateLabel)}</th>${hours}</tr>`;
  }).join('');
  const day=data.period==='day', first=data.rows[0];
  const firstLabel=first?dateFormat.format(new Date(first.date+'T00:00:00Z')):'';
  const mobileDay=day&&first?`<div class="driving-hours-mobile-day">${first.hours.map((v,h)=>
   `<div><time>${hourText(h)}</time>${renderCell(firstLabel,v,h)}</div>`).join('')}</div>`:'';
- const bands=day?'':`<div class="driving-hours-bands chart-tabs" role="group" aria-label="Choose hours">${Object.entries(drivingHourBands).map(([key,label])=>
-  `<button type="button" data-driving-band-choice="${key}" class="${key===drivingHourBand?'active':''}" aria-pressed="${key===drivingHourBand}">${label}</button>`).join('')}</div>`;
  return `<div class="driving-hours-meta"><strong>${drivingHourDuration(data.total_seconds)}</strong><span>Total time driving</span>${year?'<span class="muted">Monthly totals by hour of day</span>':''}</div>
-  <div class="driving-hours-plot" data-driving-layout="${data.period}" data-driving-band="${drivingHourBand}">
-   ${bands}${mobileDay}<div class="driving-hours-scroll" tabindex="0" role="region" aria-label="View driving time by hour"><table><thead><tr><th scope="col"></th>${header}</tr></thead><tbody>${rows}</tbody></table></div>
+  <div class="driving-hours-plot" data-driving-layout="${data.period}">
+   ${mobileDay}<div class="driving-hours-scroll" tabindex="0" role="region" aria-label="View driving time by hour"><table><thead><tr><th scope="col"></th>${header}</tr></thead><tbody>${rows}</tbody></table></div>
   </div>
   <div class="driving-hours-footer"><span data-driving-hour-inspector>Select a cell for its driving time</span><span class="driving-hours-legend">Less ${Array.from({length:6},(_,i)=>`<i class="driving-hour-cell level-${i}"></i>`).join('')} More</span></div>
   ${drivingHourNotice(data)}`;
@@ -640,19 +636,6 @@ function mountDrivingHours(){
  card.addEventListener('click',event=>{
   const tab=event.target.closest('[data-driving-period]');
   if(tab){load(tab.dataset.drivingPeriod);return;}
-  const band=event.target.closest('[data-driving-band-choice]');
-  if(band){
-   drivingHourBand=band.dataset.drivingBandChoice;
-   const plot=band.closest('[data-driving-band]');
-   plot.dataset.drivingBand=drivingHourBand;
-   for(const choice of plot.querySelectorAll('[data-driving-band-choice]')){
-    const selected=drivingHourBand===choice.dataset.drivingBandChoice;
-    choice.classList.toggle('active',selected);
-    choice.setAttribute('aria-pressed',String(selected));
-   }
-   body.querySelector('[data-driving-hour-inspector]').textContent='Select a cell for its driving time';
-   return;
-  }
   inspect(event);
  });
  body.addEventListener('pointerover',inspect);
@@ -707,7 +690,7 @@ function overview(){
  if(typeof window.disposeModel3Viewer==='function')window.disposeModel3Viewer();
  const s=state.summary,p=s.latest||{},car=currentCar(),vstate=s.state?.state;
  const showCompleted=$('.vehicle-todos-done')?.open;
- $('#view').innerHTML=`<div id="j-pulse" aria-live="polite"></div><div class="hero-grid"><section class="vehicle-hero"><div class="hero-meta"><span class="eyebrow">YOUR TESLA / ${esc(modelName(car).toUpperCase())}</span><span class="state-badge ${vstate==='online'?'':'offline'}">● ${esc(stateNames[vstate]||'Awaiting status')}</span></div><h2 class="hero-title">${esc(carTitle(car))}</h2><p class="hero-subtitle">${esc(modelName(car))}${car.trim_badging?' · '+esc(car.trim_badging):''}${car.vin_suffix?' · VIN …'+esc(car.vin_suffix):''}</p>${renderVehicle2D(s,p,car)}<div class="hero-bottom"><div><p class="hero-bottom-label">Last recorded battery</p><div class="battery-reading"><div class="battery-icon"><span style="width:${Math.max(0,Math.min(100,p.battery_level||0))}%"></span></div><strong>${fmt(p.battery_level,0)}<small>%</small></strong></div></div><div class="hero-range"><p class="hero-bottom-label">Rated range</p><strong>${fmt(p.rated_battery_range_km)}</strong> km</div></div></section>${renderLatestVehiclePanel(s,p)}</div><div class="stat-grid">${stat('Distance driven',s.drive.distance,'km',`Selected period · ${fmt(s.counts.drives,0)} drives`,'distance')}${stat('Driving time',s.drive.duration_min/60,'h',`Max speed ${fmt(s.drive.max_speed)} km/h`,'clock')}${stat('Energy added',s.charging.energy,'kWh',`Selected period · ${fmt(s.counts.charging,0)} timesCharge`,'energy')}${JournalEnergy.rangeCard(s.drive.combined_rated_range_achievement,s.charging.cost)}</div>${renderVehicleTodoPanel()}${renderDrivingHoursPanel()}<div class="overview-chart-wrap">${renderChartPanel()}</div><div class="overview-chart-wrap">${renderTpmsChartPanel()}</div><div class="recent-grid">${recent('drives',s.recent_drives)}${recent('charging',s.recent_charging)}</div>`;
+ $('#view').innerHTML=`<div id="j-pulse" aria-live="polite"></div><div class="hero-grid"><section class="vehicle-hero"><div class="hero-meta"><span class="eyebrow">YOUR TESLA / ${esc(modelName(car).toUpperCase())}</span><span class="state-badge ${vstate==='online'?'':'offline'}">● ${esc(stateNames[vstate]||'Awaiting status')}</span></div><h2 class="hero-title">${esc(carTitle(car))}</h2><p class="hero-subtitle">${esc(modelName(car))}${car.trim_badging?' · '+esc(car.trim_badging):''}${car.vin_suffix?' · VIN …'+esc(car.vin_suffix):''}</p>${renderVehicle2D(s,p,car)}<div class="hero-bottom"><div><p class="hero-bottom-label">Last recorded battery</p><div class="battery-reading"><div class="battery-icon"><span style="width:${Math.max(0,Math.min(100,p.battery_level||0))}%"></span></div><strong>${fmt(p.battery_level,0)}<small>%</small></strong></div></div><div class="hero-range"><p class="hero-bottom-label">Rated range</p><strong>${fmt(p.rated_battery_range_km)}</strong> km</div></div></section>${renderLatestVehiclePanel(s,p)}</div><div class="stat-grid">${stat('Distance driven',s.drive.distance,'km',`Selected period · ${fmt(s.counts.drives,0)} drives`,'distance')}${stat('Driving time',s.drive.duration_min/60,'h',`Max speed ${fmt(s.drive.max_speed)} km/h`,'clock')}${stat('Energy added',s.charging.energy,'kWh',`Selected period · ${fmt(s.counts.charging,0)}xCharge`,'energy')}${JournalEnergy.rangeCard(s.drive.combined_rated_range_achievement,s.charging.cost)}</div>${renderVehicleTodoPanel()}${renderDrivingHoursPanel()}<div class="overview-chart-wrap">${renderChartPanel()}</div><div class="overview-chart-wrap">${renderTpmsChartPanel()}</div><div class="recent-grid">${recent('drives',s.recent_drives)}${recent('charging',s.recent_charging)}</div>`;
  attachChartHover($('#main-chart'),state.series.points,state.metric);
  attachTpmsChartHover($('#tpms-chart'));
  mountDrivingHours();
@@ -1086,7 +1069,7 @@ function renderBatteryHealthPanel(data,s){
   const path=vals.map((v,i)=>`${i?'L':'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
   svgHtml=`<svg class="line-chart health-svg" viewBox="0 0 ${w} ${h}"><line class="grid-line" x1="${pad.l}" y1="${pad.t}" x2="${w-pad.r}" y2="${pad.t}"/><line class="grid-line" x1="${pad.l}" y1="${h-pad.b}" x2="${w-pad.r}" y2="${h-pad.b}"/><text x="${pad.l-6}" y="${pad.t+5}" text-anchor="end">${fmt(hi,0)}</text><text x="${pad.l-6}" y="${h-pad.b}" text-anchor="end">0</text><path d="${path}" fill="none" stroke="#34d399" stroke-width="2.2" stroke-linejoin="round"/><text x="${pad.l}" y="${h-6}" text-anchor="start">${esc(when(diffPts[0].date))}</text><text x="${w-pad.r}" y="${h-6}" text-anchor="end">${esc(when(diffPts.at(-1).date))}</text></svg>`;
  }
- return `<section class="panel battery-health-panel"><div class="panel-head"><div><h2>HV Battery & Cell Health</h2><p>Cell balance & module thermals from Fleet Telemetry</p></div></div><div class="health-grid"><div><span>Cell spread</span><strong>${fmt(diffVal,1)} <small>mV</small></strong></div><div><span>Cell Voltage Range</span><strong>${bmin!=null?`${Number(bmin).toFixed(3)} ~ ${Number(bmax).toFixed(3)}`:'—'} <small>V</small></strong></div><div><span>Module Temp</span><strong>${tmin!=null?`${fmt(tmin,1)} ~ ${fmt(tmax,1)}`:'—'} <small>°C</small></strong></div><div><span>Pack V / Energy</span><strong>${pv!=null?`${fmt(pv,0)} V`:'—'} · ${er!=null?`${fmt(er,1)} kWh`:'—'}</strong></div></div>${svgHtml?`<div class="health-chart-wrap">${svgHtml}<p class="small muted">Last ${fmt(diffPts.length,0)} times Telemetry Cell Spread Trend (mV)</p></div>`:''}</section>`;
+ return `<section class="panel battery-health-panel"><div class="panel-head"><div><h2>HV Battery & Cell Health</h2><p>Cell balance & module thermals from Fleet Telemetry</p></div></div><div class="health-grid"><div><span>Cell spread</span><strong>${fmt(diffVal,1)} <small>mV</small></strong></div><div><span>Cell Voltage Range</span><strong>${bmin!=null?`${Number(bmin).toFixed(3)} ~ ${Number(bmax).toFixed(3)}`:'—'} <small>V</small></strong></div><div><span>Module Temp</span><strong>${tmin!=null?`${fmt(tmin,1)} ~ ${fmt(tmax,1)}`:'—'} <small>°C</small></strong></div><div><span>Pack V / Energy</span><strong>${pv!=null?`${fmt(pv,0)} V`:'—'} · ${er!=null?`${fmt(er,1)} kWh`:'—'}</strong></div></div>${svgHtml?`<div class="health-chart-wrap">${svgHtml}<p class="small muted">Last ${fmt(diffPts.length,0)}x Telemetry Cell Spread Trend (mV)</p></div>`:''}</section>`;
 }
 async function loadBatteryHealth(epoch){
  const slot=$('#battery-health-slot');if(!slot)return;
@@ -1194,7 +1177,7 @@ function cell(kind,key,r){
  const units={distance:'km',battery_level:'%',odometer:'km',speed:'km/h',speed_max:'km/h',power:'kW',charge_energy_added:'kWh',charger_power:'kW',charger_voltage:'V',charger_actual_current:'A',outside_temp:'°C',cost:'CNY',radius:'m',cost_per_unit:'CNY/kWh',session_fee:'CNY'};
  if(v==null)return '—';return `${fmt(v)}${units[key]?` <span class="muted small">${units[key]}</span>`:''}`;
 }
-function recordTable(kind,records){const s=sections[kind];return `<section class="panel"><div class="record-header"><div><h2>${s.name}</h2><p>Total ${fmt(records.total,0)} records · select a record to view all fields</p></div><div class="table-actions"><label class="sr-only" for="record-search">Search records</label><input class="search-input" id="record-search" type="search" placeholder="Search place, time or value…" value="${esc(state.q)}"><a class="button small-button" href="/api/export?${esc(query({kind,q:state.q}))}">${icon('download')} Export CSV</a></div></div><div class="table-wrap">${records.rows.length?`<table><thead><tr>${s.columns.map(([_,label])=>`<th scope="col">${label}</th>`).join('')}<th scope="col"><span class="sr-only">Details</span></th></tr></thead><tbody>${records.rows.map(r=>`<tr data-kind="${kind}" data-id="${r.id}" data-record="true" tabindex="0" role="button" aria-label="View record ${r.id}">${s.columns.map(([key,label])=>`<td data-label="${esc(label)}">${cell(kind,key,r)}</td>`).join('')}<td class="muted">↗</td></tr>`).join('')}</tbody></table>`:empty(state.q?'No matching records':s.empty,state.q?'Try another keyword or clear your search.':s.hint,kind)}</div><div class="table-footer"><span>${records.total?`Showing ${(records.page-1)*records.size+1}–${Math.min(records.page*records.size,records.total)} of ${fmt(records.total,0)} records`:'No records'}</span><div class="pagination"><button id="previous-page" aria-label="Previous page" ${state.page<=1?'disabled':''}>‹</button><span>Page ${state.page} of ${Math.max(1,Math.ceil(records.total/records.size))} </span><button id="next-page" aria-label="Next page" ${state.page*state.size>=records.total?'disabled':''}>›</button><select id="page-size" aria-label="Records per page">${[25,50,100].map(n=>`<option value="${n}" ${state.size===n?'selected':''}>${n} / page</option>`).join('')}</select></div></div></section>`;}
+function recordTable(kind,records){const s=sections[kind];return `<section class="panel"><div class="record-header"><div><h2>${s.name}</h2><p>Total ${fmt(records.total,0)} records · select a record to view all fields</p></div><div class="table-actions"><label class="sr-only" for="record-search">Search records</label><input class="search-input" id="record-search" type="search" placeholder="Search place, time or value…" value="${esc(state.q)}"><a class="button small-button" href="/api/export?${esc(query({kind,q:state.q}))}">${icon('download')} Export CSV</a></div></div><div class="table-wrap">${records.rows.length?`<table><thead><tr>${s.columns.map(([_,label])=>`<th scope="col">${label}</th>`).join('')}<th scope="col"><span class="sr-only">Details</span></th></tr></thead><tbody>${records.rows.map(r=>`<tr data-kind="${kind}" data-id="${r.id}" data-record="true" tabindex="0" role="button" aria-label="View record ${r.id}">${s.columns.map(([key,label])=>`<td data-label="${esc(label)}">${cell(kind,key,r)}</td>`).join('')}<td class="muted">↗</td></tr>`).join('')}</tbody></table>`:empty(state.q?'No matching records':s.empty,state.q?'Try another keyword or clear your search.':s.hint,kind)}</div><div class="table-footer"><span>${records.total?`Showing ${(records.page-1)*records.size+1}–${Math.min(records.page*records.size,records.total)} of ${fmt(records.total,0)} records`:'No records'}</span><div class="pagination"><button id="previous-page" aria-label="Previous page" ${state.page<=1?'disabled':''}>‹</button><span>Poll ${state.page} of ${Math.max(1,Math.ceil(records.total/records.size))} </span><button id="next-page" aria-label="Next page" ${state.page*state.size>=records.total?'disabled':''}>›</button><select id="page-size" aria-label="Records per page">${[25,50,100].map(n=>`<option value="${n}" ${state.size===n?'selected':''}>${n} / page</option>`).join('')}</select></div></div></section>`;}
 function positionsRoutePoints(){
  const drives=state.summary?.recent_drives||[];
  const pts=state.series.points||[];
@@ -1220,7 +1203,7 @@ function renderRecords(){
   before+=`<div class="summary-pills"><div class="summary-pill">Samples<strong>${fmt(s.counts.positions,0)} records</strong></div><div class="summary-pill">First sample<strong>${esc(when(s.history.first))}</strong></div><div class="summary-pill">Latest sample<strong>${esc(when(s.history.latest))}</strong></div></div><div class="chart-grid"><section class="panel chart-panel"><div class="panel-head"><div><h2>Historical trends</h2><p>Touch or hover to inspect readings</p></div>${chartTabs()}</div><div id="trend-content">${chart(state.series.points,state.metric)}</div></section><section class="panel route-panel"><div class="panel-head"><div><h2>Location & route</h2><p>${isHeat?'Driving footprint heatmap & milestones':(state.routeDrive==='all'?'Split by drive & gaps; no false cross-trip lines':'Single drive trace; avoids multi-trip loops')}</p></div>${viewSwitch}</div>${isHeat?'<div id="heatmap-milestones"></div>':''}<div id="positions-route-slot">${route(routePts,'route-plot',mediaPts.length)}</div></section></div><div class="positions-tpms-wrap">${renderTpmsChartPanel()}</div>`;
  }
  if(kind==='drives')before+=`<div class="summary-pills"><div class="summary-pill">Drives<strong>${fmt(s.counts.drives,0)} trips</strong></div><div class="summary-pill">Total distance<strong>${fmt(s.drive.distance)} km</strong></div><div class="summary-pill">Total duration<strong>${esc(duration(s.drive.duration_min))}</strong></div><div class="summary-pill">${Journal.tr('Combined range achievement','Combined achievement')} ${rangeAchievementBadge(s.drive.combined_rated_range_achievement)}</div><div class="summary-pill">Average rated range achievement ${rangeAchievementBadge(s.drive.avg_rated_range_achievement)}</div></div>`;
- if(kind==='charging')before+=`<div class="summary-pills"><div class="summary-pill">Charging sessions<strong>${fmt(s.counts.charging,0)} times</strong></div><div class="summary-pill">Energy added<strong>${fmt(s.charging.energy)} kWh</strong></div><div class="summary-pill">Recorded costs<strong>${fmt(s.charging.cost)} CNY</strong></div></div><div id="battery-health-slot">${state.batteryHealth?renderBatteryHealthPanel(state.batteryHealth,s):''}</div>`;
+ if(kind==='charging')before+=`<div class="summary-pills"><div class="summary-pill">Charging sessions<strong>${fmt(s.counts.charging,0)}x</strong></div><div class="summary-pill">Energy added<strong>${fmt(s.charging.energy)} kWh</strong></div><div class="summary-pill">Recorded costs<strong>${fmt(s.charging.cost)} CNY</strong></div></div><div id="battery-health-slot">${state.batteryHealth?renderBatteryHealthPanel(state.batteryHealth,s):''}</div>`;
  if(kind==='updates')before+=renderOtaSection(s);
  if(kind==='geofences')before+=`<div class="record-guide">${icon('info')}<span>Geofences are shared across vehicles and are not filtered by vehicle or date. Manage them in  <a class="link-accent" href="http://192.168.2.11:4000/geo-fences" target="_blank" rel="noreferrer">TeslaMate Geofences</a> .</span></div>`;
  $('#view').innerHTML=before+recordTable(kind,state.records);attachChartHover($('#main-chart'),state.series.points,state.metric);attachTpmsChartHover($('#tpms-chart'));
@@ -1309,6 +1292,7 @@ async function loadView(quiet=false){
  if(state.view!=='overview'&&typeof window.disposeModel3Viewer==='function')window.disposeModel3Viewer();
  if(Journal.has(state.view)){await Journal.load(epoch,quiet);return;}
  if(state.view==='data'){await loadDataView(epoch,quiet);return;}
+ if(state.view==='nav'){await loadNavView(epoch,quiet);return;}
  if(state.view==='assistant'){await loadAssistantView(epoch,quiet);return;}
  if(state.view==='control'){await loadControlView(epoch,quiet);return;}
  if(state.view==='automation'){await loadAutomationView(epoch,quiet);return;}
@@ -1338,7 +1322,7 @@ function renderDriveRenameBar(row){
  const isAuto=row.name_source==='auto'||row.name_source==='ai_auto';
  const noMatch=row.name_source==='auto_no_match'||row.name_source==='ai_no_match';
  const srcText=row.custom_name?(isAuto?'Source: Origin–destination match':'Source: Manual'):(row.name_source==='manual_cleared'?'Cleared manually · Set a custom name or run route match':noMatch?'No matching origin/destination found yet; name manually as reference.':'Unnamed · Set a name so future trips with the same origin and destination match automatically.');
- return `<section class="panel drive-rename-bar" data-drive-id="${row.id}"><div class="drive-rename-row"><input id="drive-name-input" class="search-input" type="text" maxlength="80" placeholder="Name this trip (e.g. Commute, Airport)…" value="${esc(row.custom_name||'')}"><button type="button" class="button primary small-button" id="drive-name-save">Save name</button><button type="button" class="button small-button" id="drive-name-auto">Route match</button><button type="button" class="button small-button" id="drive-name-clear" ${row.custom_name?'':'hidden'}>Clear</button></div>${presets.length?`<div class="drive-rename-presets"><span class="muted small">Presets:</span>${presets.map(n=>`<button type="button" class="drive-preset-btn" data-drive-preset="${esc(n)}">${esc(n)}</button>`).join('')}</div>`:''}<p id="drive-name-status" class="small muted">${esc(srcText)}</p></section>`;
+ return `<section class="panel drive-rename-bar" data-drive-id="${row.id}"><div class="drive-rename-row"><input id="drive-name-input" class="search-input" type="text" maxlength="80" placeholder="Name this trip (e.g. Commute, Airport)…" value="${esc(row.custom_name||'')}"><button type="button" class="button primary small-button" id="drive-name-save">Save Name</button><button type="button" class="button small-button" id="drive-name-auto">Route match</button><button type="button" class="button small-button" id="drive-name-clear" ${row.custom_name?'':'hidden'}>Clear</button></div>${presets.length?`<div class="drive-rename-presets"><span class="muted small">Presets:</span>${presets.map(n=>`<button type="button" class="drive-preset-btn" data-drive-preset="${esc(n)}">${esc(n)}</button>`).join('')}</div>`:''}<p id="drive-name-status" class="small muted">${esc(srcText)}</p></section>`;
 }
 async function saveDriveName(driveId,action,name=''){
  const bar=$(`.drive-rename-bar[data-drive-id="${driveId}"]`),st=$('#drive-name-status'),saveBtn=$('#drive-name-save'),autoBtn=$('#drive-name-auto'),clrBtn=$('#drive-name-clear'),inp=$('#drive-name-input');
@@ -1459,11 +1443,11 @@ $('#mobile-logout').addEventListener('click',()=>$('#logout-button').click());
 $('.mobile-dock').addEventListener('click',e=>{if(e.target.closest('a'))$('#mobile-more').open=false;});
 $('#menu-button').addEventListener('click',()=>$('#sidebar').classList.toggle('open'));
 $('#navigation').addEventListener('click',()=>$('#sidebar').classList.remove('open'));
-window.addEventListener('hashchange',()=>{const view=location.hash.slice(1);if(!Object.hasOwn(sections,view))return;if($('#detail-dialog').open)$('#detail-dialog').close();state.view=view;state.page=1;state.q='';$('#mobile-more').open=false;window.scrollTo({top:0,behavior:'instant'});loadView();});
+window.addEventListener('hashchange',()=>{stopFaceCamera();const view=location.hash.slice(1);if(!Object.hasOwn(sections,view))return;if($('#detail-dialog').open)$('#detail-dialog').close();state.view=view;state.page=1;state.q='';$('#mobile-more').open=false;window.scrollTo({top:0,behavior:'instant'});loadView();});
 $('#close-detail').addEventListener('click',()=>$('#detail-dialog').close());
 $('#detail-dialog').addEventListener('close',()=>{
  if($('#detail-dialog').open)return;
- stopDriveReplay();destroyRouteMap('detail-route');state.detailEpoch++;
+ stopFaceCamera();stopDriveReplay();destroyRouteMap('detail-route');state.detailEpoch++;
 });
 $('#detail-dialog').addEventListener('click',e=>{if(e.target===$('#detail-dialog')){const box=e.target.getBoundingClientRect();if(e.clientX<box.left||e.clientX>box.right||e.clientY<box.top||e.clientY>box.bottom)e.target.close();}});
 document.addEventListener('click',e=>{
@@ -1532,7 +1516,7 @@ async function loadDataView(epoch,quiet){
   $('#view').innerHTML=renderSubTabs('data')+renderVehicleProfileCard(state.summary)+`<div class="collection-health panel"><div><span class="eyebrow">FLEET API · CHINA</span><h2>${esc(collectorLabel(health?.state||policy.mode))}</h2><p>Independent database · No paid usage authorized · No vehicle wake requests</p></div><div class="collection-totals"><span><strong>${fmt(used,0)} / ${fmt(policy.daily_request_limit,0)}</strong>Requests in the last 24 hours</span><span><strong>${fmt(status.archive.responses,0)}</strong>Raw responses saved</span><span><strong>${fmt(fields.total,0)}</strong>Observed fields</span></div><p class="small muted">Last received: ${esc(when(status.archive.last_received,true))} · Heartbeat: ${esc(when(health?.heartbeat,true))}</p>${!policy.budget_verified?'<div class="record-guide">Continuous collection is paused until the free quota is verified. Historical and validation data remain available.</div>':''}<p class="small muted">Availability depends on authorization and vehicle support. The model photo is illustrative and does not identify your vehicle configuration.</p></div>
   <section class="panel all-fields"><div class="record-header"><div><h2>All observed fields</h2><p>Original values and individual timestamps; missing values are not replaced with zero.</p></div><div class="data-filters"><select id="source-select" aria-label="Select data source"><option value="">All endpoints</option>${status.catalog.map(e=>`<option value="${esc(e.name)}" ${state.endpoint===e.name?'selected':''}>${esc(e.name)}</option>`).join('')}</select><input id="record-search" class="search-input" type="search" value="${esc(state.q)}" placeholder="Search fields or values"><a class="button" href="/api/raw-export?${esc(query({endpoint:state.endpoint||'',q:state.q}))}">Export raw data</a></div></div>
   <div class="field-list">${fields.rows.length?fields.rows.map(f=>`<button class="field-card" data-kind="raw" data-id="${f.raw_id}" type="button"><span class="field-path">${esc(f.path)}</span><span class="field-value">${esc(f.value===null?'Unrecorded':typeof f.value==='object'?JSON.stringify(f.value):String(f.value))}</span><span class="field-meta">${esc(f.endpoint)} · ${esc(when(f.source_time||f.received_at,true))}${!f.valid?' · Invalid value':''}</span></button>`).join(''):empty('No fields yet','Fields will appear when API data is received.','data')}</div>
-  <div class="table-footer"><span>Total ${fmt(fields.total,0)} fields</span><div class="pagination"><button id="previous-page" aria-label="Previous page" ${state.page<=1?'disabled':''}>‹</button><span>Page ${state.page} / ${Math.max(1,Math.ceil(fields.total/state.size))} </span><button id="next-page" aria-label="Next page" ${state.page*state.size>=fields.total?'disabled':''}>›</button><select id="page-size" aria-label="Records per page">${[25,50,100].map(n=>`<option value="${n}" ${n===state.size?'selected':''}>${n}</option>`).join('')}</select></div></div></section>
+  <div class="table-footer"><span>Total ${fmt(fields.total,0)} fields</span><div class="pagination"><button id="previous-page" aria-label="Previous page" ${state.page<=1?'disabled':''}>‹</button><span>Poll ${state.page} / ${Math.max(1,Math.ceil(fields.total/state.size))} </span><button id="next-page" aria-label="Next page" ${state.page*state.size>=fields.total?'disabled':''}>›</button><select id="page-size" aria-label="Records per page">${[25,50,100].map(n=>`<option value="${n}" ${n===state.size?'selected':''}>${n}</option>`).join('')}</select></div></div></section>
   <section class="panel endpoint-panel"><div class="panel-head"><div><h2>Endpoint availability</h2><p>Missing scopes, unsupported endpoints and unverified capabilities are shown explicitly.</p></div></div><div class="endpoint-list">${status.catalog.map(e=>{const s=registered.get(e.name);return `<div><code>${esc(e.name)}</code><span class="table-tag gray">${esc(collectorLabel(s?.state))}</span><small>${esc(s?.message||e.scope||'')} · ${esc(when(s?.last_success))}</small></div>`;}).join('')}</div></section>
   <section class="panel raw-panel"><div class="panel-head"><div><h2>Recent raw responses</h2><p>Latest 20 responses. Export includes all raw records matching the current filters.</p></div></div><div class="raw-list">${raw.rows.map(r=>`<button type="button" data-kind="raw" data-id="${r.id}"><span><strong>${esc(r.endpoint)}</strong><small>${esc(when(r.received_at,true))}</small></span><span>HTTP ${r.status} · ${fmt(r.bytes/1024)} KB ↗</span></button>`).join('')||empty('No records','Records will appear when API data is received.','data')}</div></section>`;
   state.records=fields;notify('');$('#refresh-status').textContent='Checked at '+when(new Date());
@@ -2086,7 +2070,8 @@ const ctrlSvgIcons={
  check:'M5 13l4 4L19 7',
  x:'M6 6l12 12 M18 6L6 18',
  alert:'M12 4l9 16H3z M12 10v4 M12 17h.01',
- loader:'M12 3a9 9 0 1 0 9 9'
+ loader:'M12 3a9 9 0 1 0 9 9',
+ faceId:'M4 8V6a2 2 0 0 1 2-2h2 M16 4h2a2 2 0 0 1 2 2v2 M4 16v2a2 2 0 0 0 2 2h2 M16 20h2a2 2 0 0 0 2-2v-2 M9 10v1 M15 10v1 M12 10v3.2h-1 M9.5 16c1.4 1.2 3.6 1.2 5 0'
 };
 const ctrlCmdIcons={
  wake_up:'wake',door_lock:'lock',door_unlock:'unlock',actuate_trunk:'trunk',window_control:'window',
@@ -2141,9 +2126,9 @@ async function withBtnBusy(btn,busyHtml,fn){
 }
 function controlExpectSpec(command,params={}){
  const p=params||{};
- const onOff=(b,onTxt='Open',offTxt='Off')=>b===true?onTxt:(b===false?offTxt:'Unknown');
- const modeMap={off:'Off',on:'Keep Climate',dog:'Dog Mode',camp:'Camp Mode'};
- const copMap={Off:'Off',On:'On (A/C)',NoAC:'Fan Only'};
+ const onOff=(b,onTxt='Open',offTxt='Close')=>b===true?onTxt:(b===false?offTxt:'Unknown');
+ const modeMap={off:'Close',on:'Keep Climate',dog:'Dog Mode',camp:'Camp Mode'};
+ const copMap={Off:'Close',On:'On (A/C)',NoAC:'Fan Only'};
  const copTempMap={0:'Low',1:'Medium',2:'High'};
  const seatNames={0:'Driver',1:'Passenger',2:'Rear L',4:'Rear M',5:'Rear R'};
  const srcName=s=>s==='fleet_telemetry'?'Fleet Telemetry Push':(s==='vehicle_data'?'Tesla API Live Sync':'Vehicle State');
@@ -2175,7 +2160,7 @@ function controlExpectSpec(command,params={}){
   return build('streamed',want?'Sentry Armed':'Sentry Off',ref=>{
    const m=ref?.telemetry?.field_meta?.sentry_mode,v=m?.val??ref?.telemetry?.sentry_mode;
    const rawTxt=m?.raw!=null?` (${m.raw})`:'';
-   return pack(v===want,m,`Sentry: ${onOff(v,'Open','Off')}${rawTxt}`);
+   return pack(v===want,m,`Sentry: ${onOff(v,'Open','Close')}${rawTxt}`);
   });
  }
  if(command==='auto_conditioning_start'||command==='auto_conditioning_stop'){
@@ -2220,7 +2205,7 @@ function controlExpectSpec(command,params={}){
   return build('streamed',isFront?'Actuate Frunk':'Actuate Trunk',ref=>{
    const m=isFront?ref?.telemetry?.field_meta?.trunk_front:ref?.telemetry?.field_meta?.trunk_rear;
    const v=m?.val??(isFront?ref?.telemetry?.doors?.ft:ref?.telemetry?.doors?.rt);
-   return pack(v!==undefined&&v!==null,m,`${isFront?'Frunk':'Trunk'}：${onOff(v,'Open','Off')}`);
+   return pack(v!==undefined&&v!==null,m,`${isFront?'Frunk':'Trunk'}：${onOff(v,'Open','Close')}`);
   });
  }
  if(command==='set_preconditioning_max'){
@@ -2228,7 +2213,7 @@ function controlExpectSpec(command,params={}){
   return build('streamed',want?'Max Defrost On':'Max Defrost Off',ref=>{
    const m=ref?.telemetry?.field_meta?.defrost_mode,pm=ref?.telemetry?.field_meta?.preconditioning;
    const on=(m?.val!=null?Number(m.val)>0:null)??pm?.val;
-   return pack(on===want,(m?.at?m:pm),`Defrost/Precond: ${onOff(on,'Open','Off')}`);
+   return pack(on===want,(m?.at?m:pm),`Defrost/Precond: ${onOff(on,'Open','Close')}`);
   });
  }
  if(command==='set_temps'&&p.driver_temp!=null){
@@ -2263,14 +2248,14 @@ function controlExpectSpec(command,params={}){
  }
  if(command==='remote_auto_seat_climate_request'){
   const pos=Number(p.auto_seat_position||1),want=Boolean(p.auto_climate_on),nm=pos===1?'Driver':'Passenger';
-  return build('sync',`${nm}Auto seat${want?'Open':'Off'}`,ref=>{
+  return build('sync',`${nm}Auto seat${want?'Open':'Close'}`,ref=>{
    const m=ref?.telemetry?.field_meta?.['auto_seat_'+pos],v=m?.val;
    return pack(v===want,m,`${nm}Auto Seat: ${onOff(v)}`);
   });
  }
  if(command==='remote_steering_wheel_heater_request'){
   const want=Boolean(p.on);
-  return build('sync',`Steering Wheel Heater${want?'Open':'Off'}`,ref=>{
+  return build('sync',`Steering Wheel Heater${want?'Open':'Close'}`,ref=>{
    const m=ref?.telemetry?.field_meta?.wheel_heater,v=m?.val;
    return pack(v===want,m,`Steering Heater: ${onOff(v)}`);
   });
@@ -2298,7 +2283,7 @@ function controlExpectSpec(command,params={}){
  }
  if(command==='set_bioweapon_mode'){
   const want=Boolean(p.on);
-  return build('sync',`Bioweapon defense mode${want?'Open':'Off'}`,ref=>{
+  return build('sync',`Bioweapon defense mode${want?'Open':'Close'}`,ref=>{
    const m=ref?.telemetry?.field_meta?.bioweapon,v=m?.val;
    return pack(v===want,m,`Bioweapon Mode: ${onOff(v)}`);
   });
@@ -2312,7 +2297,7 @@ function controlExpectSpec(command,params={}){
  }
  if(command==='set_valet_mode'){
   const want=Boolean(p.on);
-  return build('sync',`Valet mode${want?'Open':'Off'}`,ref=>{
+  return build('sync',`Valet mode${want?'Open':'Close'}`,ref=>{
    const m=ref?.telemetry?.field_meta?.valet_mode,v=m?.val;
    return pack(v===want,m,`Valet Mode: ${onOff(v)}`);
   });
@@ -2326,7 +2311,7 @@ function controlExpectSpec(command,params={}){
  }
  if(command==='speed_limit_activate'||command==='speed_limit_deactivate'){
   const want=command==='speed_limit_activate';
-  return build('sync',`Speed Limit Mode${want?'Open':'Off'}`,ref=>{
+  return build('sync',`Speed Limit Mode${want?'Open':'Close'}`,ref=>{
    const m=ref?.telemetry?.field_meta?.speed_limit_active,v=m?.val;
    return pack(v===want,m,`Speed Limit: ${onOff(v)}`);
   });
@@ -2416,8 +2401,286 @@ const ctrlCmdIco=(cmd,params={})=>{
  if(cmd==='set_climate_keeper_mode'&&Number(params?.climate_keeper_mode)===3)return ctrlIco('camp');
  return ctrlIco(ctrlCmdIcons[cmd]||'shield');
 };
-function renderControlLocked(title='Remote Control Center Locked',desc='Enter the control password before entering the control console, sending commands or upgrading authorization.',btn='Unlock & Enter Control Room',iconName='control'){
- return `<div class="ctrl-lock-wrap"><section class="ctrl-lock-card" id="control-lock-card"><div class="ctrl-lock-head"><div class="ctrl-lock-icon" aria-hidden="true">${icon(iconName)}</div><div><span class="ctrl-lock-badge">SECURITY VAULT</span><h2>${esc(title)}</h2></div></div><p>${esc(desc)}</p><form id="control-unlock-form" class="ctrl-lock-form"><label for="control-password">Control password</label><input id="control-password" name="password" type="password" inputmode="numeric" autocomplete="off" placeholder="Enter control password" required><p id="control-unlock-error" class="error-text" role="alert"></p><button type="submit" class="button primary" id="control-unlock-btn">${esc(btn)}</button></form></section></div>`;
+const faceUi={tab:'auto',enrollToken:'',profiles:[],enrolledCount:0,running:false,runSeq:0,stream:null,autoStartedView:'',samples:0,statusText:'',statusTone:''};
+let faceApiPromise=null;
+async function loadFaceApi(){
+ if(!faceApiPromise){
+  faceApiPromise=(async()=>{
+   const mod=await import('/vendor/face/face-api.esm.js');
+   const fa=mod.default||mod;
+   await Promise.all([
+    fa.nets.tinyFaceDetector.loadFromUri('/vendor/face/model'),
+    fa.nets.faceLandmark68TinyNet.loadFromUri('/vendor/face/model'),
+    fa.nets.faceRecognitionNet.loadFromUri('/vendor/face/model')
+   ]);
+   if(fa.tf?.ready)await fa.tf.ready();
+   return fa;
+  })().catch(err=>{faceApiPromise=null;throw err;});
+ }
+ return faceApiPromise;
+}
+function stopFaceCamera(){
+ faceUi.runSeq++;
+ faceUi.running=false;
+ if(faceUi.stream){
+  try{faceUi.stream.getTracks().forEach(t=>t.stop());}catch{}
+  faceUi.stream=null;
+ }
+ document.querySelectorAll('#face-video').forEach(v=>{try{v.srcObject=null;}catch{}});
+}
+function updateFaceDom(root,statusText,tone='',stageCls=''){
+ const rootEl=root||document;
+ const st=rootEl.querySelector('#face-status-text');
+ if(st&&statusText!=null){
+  st.textContent=statusText;
+  st.classList.toggle('is-ok',tone==='ok');
+  st.classList.toggle('is-err',tone==='err');
+ }
+ const stage=rootEl.querySelector('#face-stage');
+ if(stage){
+  stage.classList.toggle('is-live',!!faceUi.stream);
+  stage.classList.toggle('is-scanning',stageCls==='scanning');
+  stage.classList.toggle('is-matched',stageCls==='matched');
+  stage.classList.toggle('is-err',stageCls==='err');
+ }
+}
+function drawFaceOverlay(canvas,video,det){
+ if(!canvas||!video||!video.videoWidth)return;
+ if(canvas.width!==video.videoWidth||canvas.height!==video.videoHeight){
+  canvas.width=video.videoWidth;canvas.height=video.videoHeight;
+ }
+ const ctx=canvas.getContext('2d');
+ ctx.clearRect(0,0,canvas.width,canvas.height);
+ if(!det)return;
+ const b=det.detection.box;
+ ctx.strokeStyle='#38bdf8';ctx.lineWidth=2.5;
+ ctx.strokeRect(b.x,b.y,b.width,b.height);
+ const pts=det.landmarks?.positions||[];
+ ctx.fillStyle='#6ee7b7';
+ for(let i=0;i<pts.length;i+=2){
+  ctx.beginPath();ctx.arc(pts[i].x,pts[i].y,1.8,0,Math.PI*2);ctx.fill();
+ }
+}
+async function openFaceStream(root,runId){
+ if(!navigator.mediaDevices?.getUserMedia)throw new Error('Camera access is not supported by this browser/protocol; please use a modern HTTPS browser');
+ const stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:640},height:{ideal:480}},audio:false});
+ if(runId!==faceUi.runSeq){try{stream.getTracks().forEach(t=>t.stop());}catch{}return null;}
+ faceUi.stream=stream;
+ const video=(root||document).querySelector('#face-video');
+ if(!video)return null;
+ video.srcObject=stream;
+ await new Promise(res=>{
+  if(video.readyState>=1)return res();
+  video.onloadedmetadata=()=>res();
+ });
+ await video.play();
+ return video;
+}
+function sleepMs(ms){return new Promise(r=>setTimeout(r,ms));}
+async function startFaceVerify(root,onUnlocked){
+ stopFaceCamera();
+ const runId=faceUi.runSeq;
+ faceUi.running=true;
+ const rootEl=root||document;
+ updateFaceDom(rootEl,'Requesting camera & loading face recognition models…','','scanning');
+ try{
+  const [fa,video]=await Promise.all([loadFaceApi(),openFaceStream(rootEl,runId)]);
+  if(!video||runId!==faceUi.runSeq)return;
+  const canvas=rootEl.querySelector('#face-overlay');
+  const opts=new fa.TinyFaceDetectorOptions({inputSize:320,scoreThreshold:0.48});
+  let consecutive=0,fails=0;
+  updateFaceDom(rootEl,'Camera live — look straight into the frame for 1 second…','','scanning');
+  while(runId===faceUi.runSeq&&faceUi.running){
+   const det=await fa.detectSingleFace(video,opts).withFaceLandmarks(true).withFaceDescriptor();
+   if(runId!==faceUi.runSeq)return;
+   drawFaceOverlay(canvas,video,det);
+   if(!det){
+    consecutive=0;
+    updateFaceDom(rootEl,'No clear frontal face detected — center your face with good lighting','','scanning');
+    await sleepMs(260);
+    continue;
+   }
+   if(det.detection.box.width<video.videoWidth*0.16){
+    consecutive=0;
+    updateFaceDom(rootEl,'Too far from camera — please move slightly closer','','scanning');
+    await sleepMs(260);
+    continue;
+   }
+   consecutive++;
+   if(consecutive<2){
+    updateFaceDom(rootEl,'Face located — verifying live features…','','scanning');
+    await sleepMs(260);
+    continue;
+   }
+   updateFaceDom(rootEl,'Matching against enrolled face database…','','scanning');
+   try{
+    const res=await api('/api/control/face/verify',{method:'POST',body:JSON.stringify({descriptor:Array.from(det.descriptor)})});
+    if(runId!==faceUi.runSeq)return;
+    stopFaceCamera();
+    state.controlUnlocked=true;
+    updateFaceDom(rootEl,`Face verified: ${res.label||'Owner'} (Similarity ${res.similarity}%）`,'ok','matched');
+    toast(`Face verified (${res.label||'Owner'} · Similarity ${res.similarity}%）`);
+    await sleepMs(350);
+    if(onUnlocked)await onUnlocked(res);
+    return;
+   }catch(err){
+    consecutive=0;fails++;
+    updateFaceDom(rootEl,`${err.message||'Face did not match'} (attempt ${fails}/6)`,'err','err');
+    if(fails>=6){
+     stopFaceCamera();
+     updateFaceDom(rootEl,'Paused after multiple failed attempts — adjust lighting and retry','err','err');
+     return;
+    }
+    await sleepMs(1100);
+   }
+  }
+ }catch(err){
+  stopFaceCamera();
+  const msg=err?.name==='NotAllowedError'?'Camera permission denied — allow camera access in browser settings and retry':(err?.message||'Unable to start camera for face recognition');
+  updateFaceDom(rootEl,msg,'err','err');
+ }
+}
+async function startFaceEnroll(root,onEnrolled){
+ stopFaceCamera();
+ const runId=faceUi.runSeq;
+ faceUi.running=true;
+ const rootEl=root||document;
+ const label=(rootEl.querySelector('#face-enroll-label')?.value||'Owner').trim()||'Owner';
+ const setSamplesUi=n=>{
+  rootEl.querySelectorAll('[data-face-sample]').forEach((el,idx)=>{
+   el.classList.toggle('is-done',idx<n);
+   el.classList.toggle('is-active',idx===n);
+  });
+ };
+ setSamplesUi(0);
+ updateFaceDom(rootEl,'Starting camera & loading enrollment models…','','scanning');
+ try{
+  const [fa,video]=await Promise.all([loadFaceApi(),openFaceStream(rootEl,runId)]);
+  if(!video||runId!==faceUi.runSeq)return;
+  const canvas=rootEl.querySelector('#face-overlay');
+  const opts=new fa.TinyFaceDetectorOptions({inputSize:320,scoreThreshold:0.52});
+  const descriptors=[];
+  while(runId===faceUi.runSeq&&faceUi.running&&descriptors.length<3){
+   const det=await fa.detectSingleFace(video,opts).withFaceLandmarks(true).withFaceDescriptor();
+   if(runId!==faceUi.runSeq)return;
+   drawFaceOverlay(canvas,video,det);
+   if(!det||det.detection.box.width<video.videoWidth*0.18){
+    updateFaceDom(rootEl,!det?'Center your face inside the circle':'Move slightly closer to the camera','','scanning');
+    await sleepMs(260);
+    continue;
+   }
+   const vec=Array.from(det.descriptor);
+   if(descriptors.length>0){
+    const prev=descriptors[descriptors.length-1];
+    let diff=0;for(let i=0;i<vec.length;i++)diff+=Math.abs(vec[i]-prev[i]);
+    if(diff<0.0005){await sleepMs(220);continue;}
+   }
+   descriptors.push(vec);
+   setSamplesUi(descriptors.length);
+   updateFaceDom(rootEl,`Capturing face features (${descriptors.length}/3)… stay centered with natural slight motion`,'','scanning');
+   await sleepMs(520);
+  }
+  if(runId!==faceUi.runSeq||descriptors.length<3)return;
+  updateFaceDom(rootEl,'Capture complete — saving encrypted features to security store…','','scanning');
+  const res=await api('/api/control/face/enroll',{method:'POST',body:JSON.stringify({enroll_token:faceUi.enrollToken,label,descriptors})});
+  if(runId!==faceUi.runSeq)return;
+  stopFaceCamera();
+  faceUi.enrollToken='';faceUi.tab='verify';
+  faceUi.enrolledCount=res.enrolled_count||1;faceUi.profiles=res.profiles||[];
+  state.controlUnlocked=true;
+  updateFaceDom(rootEl,'Face enrolled & control center unlocked!','ok','matched');
+  toast(`Face profile “${label}” enrolled & unlocked`);
+  await sleepMs(380);
+  if(onEnrolled)await onEnrolled(res);
+ }catch(err){
+  stopFaceCamera();
+  updateFaceDom(rootEl,err?.name==='NotAllowedError'?'Camera permission denied — allow access and try again':(err?.message||'Face enrollment failed'),'err','err');
+ }
+}
+function renderFaceManageBlock(profiles=[]){
+ const listHtml=profiles.length?`<div class="face-profile-list">${profiles.map(p=>`<div class="face-profile-row"><div class="face-profile-meta"><strong>${esc(p.label||'Owner')}</strong><small>${fmt(p.sample_count||3,0)} samples · enrolled ${esc(when(p.created_at,true))}${p.last_used_at?' · last verified '+esc(when(p.last_used_at,true)):''}</small></div><button type="button" class="button small-button" data-face-del="${p.id}">Delete</button></div>`).join('')}</div>`:'<p class="small muted">No enrolled faces yet</p>';
+ return `${listHtml}
+  <div class="ctrl-field"><label for="face-enroll-label">Profile Label</label><input id="face-enroll-label" type="text" maxlength="24" value="Owner" placeholder="e.g., Owner / Family"></div>
+  <div class="face-stage" id="face-stage"><video id="face-video" autoplay muted playsinline></video><canvas id="face-overlay"></canvas><div class="face-ring"></div><div class="face-stage-idle">${ctrlIco('faceId','is-lg')}<span>Click below to start camera & capture face</span></div></div>
+  <div class="face-sample-pills"><span class="task-step-pill" data-face-sample="1">Sample 1/3</span><span class="task-step-pill" data-face-sample="2">Sample 2/3</span><span class="task-step-pill" data-face-sample="3">Sample 3/3</span></div>
+  <div class="face-status-pill" id="face-status-text">Password verified — ready to capture your face</div>
+  <div class="face-actions"><button type="button" class="button primary" id="face-enroll-start">${ctrlIco('faceId','is-sm')} Start Camera & Enroll Face</button>${profiles.length?`<button type="button" class="button small-button" id="face-tab-verify">Back to Face Unlock</button>`:''}</div>`;
+}
+function renderControlLocked(title='Remote Control Center Locked',desc='Complete face recognition verification before accessing vehicle controls, commands, or OAuth upgrades.',btn='Start Face Unlock',iconName='control'){
+ const d=state.view==='automation'?state.autoData:state.controlData;
+ const count=Number(d?.face_enrolled_count ?? faceUi.enrolledCount ?? 0);
+ const profiles=d?.face_profiles ?? faceUi.profiles ?? [];
+ faceUi.enrolledCount=count;faceUi.profiles=profiles;
+ const mode=faceUi.enrollToken?'enroll_cam':(faceUi.tab==='manage'?'enroll_auth':(count>0?'verify':'enroll_auth'));
+ let inner='';
+ if(mode==='verify'){
+  inner=`<div class="face-stage" id="face-stage"><video id="face-video" autoplay muted playsinline></video><canvas id="face-overlay"></canvas><div class="face-ring"></div><div class="face-stage-idle">${ctrlIco('faceId','is-lg')}<span>Front camera will start automatically for face verification</span></div></div>
+   <div class="face-status-pill" id="face-status-text">Click “${esc(btn)}” and look into camera to verify</div>
+   <div class="face-actions"><button type="button" class="button primary" id="face-verify-start">${ctrlIco('faceId','is-sm')} ${esc(btn)}</button><button type="button" class="button small-button" id="face-tab-manage">${ctrlIco('key','is-sm')} Enroll / Manage Faces (Password)</button></div>`;
+ }else if(mode==='enroll_cam'){
+  inner=renderFaceManageBlock(profiles);
+ }else{
+  inner=`<form id="face-enroll-auth-form" class="ctrl-lock-form">
+   <p class="small muted">${count===0?'No authorized face enrolled yet. Verify the control password to enroll your face via camera.':'After verifying the control password, you can enroll new faces or delete existing profiles.'}</p>
+   <label for="control-password">Control password</label>
+   <input id="control-password" name="password" type="password" inputmode="numeric" autocomplete="off" placeholder="Enter control password to authorize face enrollment" required>
+   <p id="control-unlock-error" class="error-text" role="alert"></p>
+   <div class="face-actions"><button type="submit" class="button primary" id="control-unlock-btn">${ctrlIco('key','is-sm')} Verify Password & Enroll Face</button>${count>0?`<button type="button" class="button small-button" id="face-tab-verify">Back to Face Unlock</button>`:''}</div>
+  </form>`;
+ }
+ return `<div class="ctrl-lock-wrap"><section class="ctrl-lock-card face-gate-card" id="control-lock-card"><div class="face-head-meta"><div class="ctrl-lock-head"><div class="ctrl-lock-icon" aria-hidden="true">${icon(iconName)}</div><div><span class="ctrl-lock-badge">FACE SECURITY LOCK</span><h2>${esc(title)}</h2></div></div><span class="ctrl-pill ${count>0?'is-ok':'is-warn'}">${count>0?`Enrolled: ${count} face(s)`:'No Face Enrolled'}</span></div><p>${esc(desc)}</p>${inner}</section></div>`;
+}
+async function openFaceManageModal(){
+ stopFaceCamera();
+ const dlg=$('#detail-dialog'),eb=$('#detail-eyebrow'),ttl=$('#detail-title'),body=$('#detail-body');
+ if(!dlg)return;
+ let fs={enrolled_count:0,profiles:[]};
+ try{fs=await api('/api/control/face/status');}catch{}
+ faceUi.enrolledCount=fs.enrolled_count||0;faceUi.profiles=fs.profiles||[];
+ eb.textContent='FACE SECURITY MANAGEMENT';ttl.textContent='Face Security Management';
+ const renderModal=()=>{
+  if(faceUi.enrollToken){
+   body.innerHTML=`<div class="ctrl-confirm-box">${renderFaceManageBlock(faceUi.profiles)}</div>`;
+   const vBtn=body.querySelector('#face-tab-verify');if(vBtn)vBtn.hidden=true;
+  }else{
+   body.innerHTML=`<form id="face-modal-auth-form" class="ctrl-lock-form"><p class="small muted">Currently enrolled: ${faceUi.enrolledCount} face(s). Enter control password to add or remove profiles.</p><label for="face-modal-pwd">Control password</label><input id="face-modal-pwd" type="password" inputmode="numeric" autocomplete="off" placeholder="Enter control password" required><p id="face-modal-err" class="error-text" role="alert"></p><div class="ctrl-confirm-actions"><button type="button" class="button small-button" id="face-modal-close">Close</button><button type="submit" class="button primary">Verify Password & Manage</button></div></form>`;
+  }
+ };
+ renderModal();
+ dlg.showModal();
+ body.onclick=async e=>{
+  if(e.target.closest('#face-modal-close')){dlg.close();return;}
+  if(e.target.closest('#face-enroll-start')){
+   await startFaceEnroll(body,async ()=>{dlg.close();if(state.view==='automation')await loadAutomationView(state.epoch,true);else await loadControlView(state.epoch,true);});
+   return;
+  }
+  const delBtn=e.target.closest('[data-face-del]');
+  if(delBtn){
+   const id=Number(delBtn.dataset.faceDel);
+   try{
+    const res=await api('/api/control/face/delete',{method:'POST',body:JSON.stringify({id,enroll_token:faceUi.enrollToken})});
+    faceUi.enrolledCount=res.enrolled_count||0;faceUi.profiles=res.profiles||[];
+    toast('Face profile deleted');
+    if(faceUi.enrolledCount===0){
+     state.controlUnlocked=false;dlg.close();
+     if(state.view==='automation')await loadAutomationView(state.epoch,true);else await loadControlView(state.epoch,true);
+    }else renderModal();
+   }catch(err){toast(err.message||'Delete failed');}
+  }
+ };
+ body.onsubmit=async e=>{
+  if(e.target.id!=='face-modal-auth-form')return;
+  e.preventDefault();
+  const pwd=body.querySelector('#face-modal-pwd')?.value||'',err=body.querySelector('#face-modal-err');
+  if(err)err.textContent='';
+  try{
+   const res=await api('/api/control/face/enroll-auth',{method:'POST',body:JSON.stringify({password:pwd})});
+   faceUi.enrollToken=res.enroll_token||'';
+   const st=await api('/api/control/face/status');
+   faceUi.enrolledCount=st.enrolled_count||0;faceUi.profiles=st.profiles||[];
+   renderModal();
+  }catch(ex){if(err)err.textContent=ex.message||'Incorrect control password';}
+ };
 }
 function hhmmMinutes(val,fallback){
  const [h,m]=String(val||'').split(':').map(Number);
@@ -2565,9 +2828,9 @@ function renderControlView(){
      <div class="ctrl-seat-row is-front">${seatBtn(seatMeta[0])}${seatBtn(seatMeta[1])}</div>
      <div class="ctrl-seat-row is-rear">${seatBtn(seatMeta[2])}${seatBtn(seatMeta[3])}${seatBtn(seatMeta[4])}</div>
     </div>
-    <div class="ctrl-level-row">${[[0,'Off'],[1,'Level 1'],[2,'Level 2'],[3,'Level 3']].map(([lv,lb])=>`<button type="button" class="ctrl-btn ${lv?'is-accent':''}" data-ctrl-seat-level="${lv}" ${busy?'disabled':''}>${ctrlIco(lv?'flame':'x','is-sm')}<span>${lb} Heat</span></button>`).join('')}</div>
+    <div class="ctrl-level-row">${[[0,'Close'],[1,'Level 1'],[2,'Level 2'],[3,'Level 3']].map(([lv,lb])=>`<button type="button" class="ctrl-btn ${lv?'is-accent':''}" data-ctrl-seat-level="${lv}" ${busy?'disabled':''}>${ctrlIco(lv?'flame':'x','is-sm')}<span>${lb} Heat</span></button>`).join('')}</div>
     <div class="ctrl-form-row" style="justify-content:space-between">
-     <form class="ctrl-form-row" data-ctrl-form="remote_seat_cooler_request" style="flex:1"><div class="ctrl-field"><label for="ctrl-seat-c">Front cooler</label><select id="ctrl-seat-c" name="seat_position"><option value="1">Driver seat</option><option value="2">Passenger seat</option></select></div><div class="ctrl-field"><label for="ctrl-seat-cl">Level</label><select id="ctrl-seat-cl" name="seat_cooler_level"><option value="0">Off</option><option value="1">Level 1</option><option value="2">Level 2</option><option value="3" selected>Level 3</option></select></div><button type="submit" class="ctrl-btn" ${busy?'disabled':''}>${ctrlIco('ac')}<span>Set cooler</span></button></form>
+     <form class="ctrl-form-row" data-ctrl-form="remote_seat_cooler_request" style="flex:1"><div class="ctrl-field"><label for="ctrl-seat-c">Front cooler</label><select id="ctrl-seat-c" name="seat_position"><option value="1">Driver seat</option><option value="2">Passenger seat</option></select></div><div class="ctrl-field"><label for="ctrl-seat-cl">Level</label><select id="ctrl-seat-cl" name="seat_cooler_level"><option value="0">Close</option><option value="1">Level 1</option><option value="2">Level 2</option><option value="3" selected>Level 3</option></select></div><button type="submit" class="ctrl-btn" ${busy?'disabled':''}>${ctrlIco('ac')}<span>Set cooler</span></button></form>
     </div>
     <form class="ctrl-form-row" data-ctrl-form="auto_seat"><div class="ctrl-field"><label for="ctrl-seat-a">Auto seat</label><select id="ctrl-seat-a" name="auto_seat_position"><option value="1">Driver seat</option><option value="2">Passenger seat</option></select></div><button type="button" class="ctrl-btn is-accent" data-ctrl-autoseat="on" ${busy?'disabled':''}>${ctrlIco('seat')}<span>Auto on</span></button><button type="button" class="ctrl-btn" data-ctrl-autoseat="off" ${busy?'disabled':''}><span>Auto off</span></button></form>
    </section>
@@ -2633,13 +2896,13 @@ function renderControlView(){
      <div class="ctrl-form-row"><div class="ctrl-field"><label for="ctrl-ota-sec">Delay (seconds)</label><input id="ctrl-ota-sec" name="offset_sec" type="number" min="0" max="86400" value="120"></div><button type="submit" class="ctrl-btn is-danger" ${busy?'disabled':''}>${ctrlIco('download')}<span>Schedule OTA</span></button>${cmdBtn('cancel_software_update','Cancel OTA')}</div>
      <div class="ctrl-presets"><button type="button" class="ctrl-chip" data-ctrl-preset="#ctrl-ota-sec" data-val="0">Install now (0s)</button><button type="button" class="ctrl-chip is-active" data-ctrl-preset="#ctrl-ota-sec" data-val="120">In 2 min</button><button type="button" class="ctrl-chip" data-ctrl-preset="#ctrl-ota-sec" data-val="600">In 10 min</button></div>
     </form>
-    <form class="ctrl-form-row" data-ctrl-form="set_vehicle_name"><div class="ctrl-field"><label for="ctrl-car-name">New vehicle name</label><input id="ctrl-car-name" name="vehicle_name" maxlength="40" value="${esc(carTitle(car))}" required></div><button type="submit" class="ctrl-btn is-danger" ${busy?'disabled':''}>${ctrlIco('tag')}<span>Save name</span></button></form>
+    <form class="ctrl-form-row" data-ctrl-form="set_vehicle_name"><div class="ctrl-field"><label for="ctrl-car-name">New vehicle name</label><input id="ctrl-car-name" name="vehicle_name" maxlength="40" value="${esc(carTitle(car))}" required></div><button type="submit" class="ctrl-btn is-danger" ${busy?'disabled':''}>${ctrlIco('tag')}<span>Save Name</span></button></form>
    </div></section>
   </div>`;
  }
 
  const histRows=(d.history||[]).map(r=>`<tr><td>${esc(when(r.created_at,true))}</td><td><div class="ctrl-hist-cmd"><span class="ctrl-hist-ico">${ctrlCmdIco(r.command,r.params||{})}</span><div><strong>${esc(ctrlCmdNames[r.command]||r.command)}</strong><div class="small muted">${esc(r.command)}</div></div></div></td><td><code>${esc(JSON.stringify(r.params||{}))}</code></td><td><span class="ctrl-status-tag ${r.ok?'is-ok':'is-err'}">${ctrlIco(r.ok?'check':'x','is-sm')} ${r.ok?'OK':'Failed'} (${esc(String(r.status))})</span></td><td>${esc(r.reason||'—')}</td></tr>`).join('');
- const sleepBanner=st!=='online'?`<div class="ctrl-sleep-hint"><span class="ctrl-sleep-copy">${ctrlIco('moon','is-sm')} <span>Vehicle is currently ${esc(stateNames[st]||st)}」State · Sending any command will auto-wake first</span></span><button type="button" class="ctrl-btn is-accent ${busy&&busy.command==='wake_up'?'is-task-busy':''}" data-ctrl-cmd="wake_up" data-ctrl-params="{}" ${busy?'disabled':''}>${ctrlIco(busy&&busy.command==='wake_up'?'loader':'wake','is-sm'+(busy&&busy.command==='wake_up'?' ctrl-spin':''))}<span>${busy&&busy.command==='wake_up'?'Waking…':'Wake Vehicle Now'}</span></button></div>`:'';
+ const sleepBanner=st!=='online'?`<div class="ctrl-sleep-hint"><span class="ctrl-sleep-copy">${ctrlIco('moon','is-sm')} <span>Vehicle is currently ${esc(stateNames[st]||st)}”State · Sending any command will auto-wake first</span></span><button type="button" class="ctrl-btn is-accent ${busy&&busy.command==='wake_up'?'is-task-busy':''}" data-ctrl-cmd="wake_up" data-ctrl-params="{}" ${busy?'disabled':''}>${ctrlIco(busy&&busy.command==='wake_up'?'loader':'wake','is-sm'+(busy&&busy.command==='wake_up'?' ctrl-spin':''))}<span>${busy&&busy.command==='wake_up'?'Waking…':'Wake Vehicle Now'}</span></button></div>`:'';
  const busyBanner=busy?renderTaskBanner(busy):'';
 
  return `<div class="ctrl-shell">
@@ -2652,10 +2915,10 @@ function renderControlView(){
       <button type="button" class="button small-button" data-ctrl-cmd="wake_up" data-ctrl-params="{}" ${busy?'disabled':''}>${ctrlIco('wake','is-sm')} Wake vehicle</button>
       <button type="button" class="button small-button" id="ctrl-sync-now" ${busy?'disabled':''}>${ctrlIco('bolt','is-sm')} Sync Vehicle</button>
       <button type="button" class="button small-button" id="ctrl-refresh" ${busy?'disabled':''}>${ctrlIco('refresh','is-sm')} Refresh Panel</button>
+      <button type="button" class="button small-button" id="ctrl-face-manage">${ctrlIco('faceId','is-sm')} Faces</button>
       <button type="button" class="button small-button" id="ctrl-lock-now">${ctrlIco('lock','is-sm')} Lock Now</button>
      </div>
     </div>
-    ${busyBanner}
     ${sleepBanner}
     <div class="ctrl-tile-grid">
      ${[[locked?'door_unlock':'door_lock',{},locked?'is-ok':'is-danger',locked?'lock':'unlock',locked?'Locked':'Unlocked',locked?'Unlock doors':'Lock doors','Tap to toggle door locks',locked?'Confirm unlocking vehicle doors remotely?':''],
@@ -2675,20 +2938,6 @@ function renderControlView(){
    </section>
   </div>
   ${oauthNeeded?`<section class="panel ctrl-oauth-card"><div class="ctrl-oauth-copy"><strong>Current Tesla token lacks control scopes (one-time upgrade needed)</strong><p>Your current OAuth token is read-only. Click Authorize Controls on Tesla first, then click Sync Authorized Token here.</p></div><div class="ctrl-oauth-actions"><button type="button" class="button primary" id="ctrl-oauth-start">Authorize Controls on Tesla</button><button type="button" class="button small-button" id="ctrl-oauth-exchange" ${state.controlOAuthState?'':'hidden'}>Sync Authorized Token</button></div></section>`:''}
-  ${last?(()=>{
-   const cls=!last.ok?'is-err':(last.verifiedStatus==='confirmed'||last.verifiedStatus==='gateway'?'is-ok':'is-warn');
-   const badgeCls=last.verifiedStatus==='confirmed'?'':(last.verifiedStatus==='gateway'?'is-info':'is-pending');
-   const badgeIco=last.verifiedStatus==='confirmed'?'check':(last.verifiedStatus==='gateway'?'bolt':'clock');
-   const statusCopy=!last.ok?'Failed':(last.verifiedStatus==='confirmed'?'Executed & Return Confirmed':(last.verifiedStatus==='gateway'?'Gateway Delivered':'Sent · Pending Return Check'));
-   const canReverify=last.ok&&last.verifiedStatus!=='confirmed'&&last.verifiedStatus!=='gateway';
-   return `<div class="ctrl-result ${cls} ${last.justFinished?'task-flash':''}">
-    <div class="ctrl-result-head">
-     <span class="ctrl-result-main">${ctrlIco(last.ok?(last.verifiedStatus==='confirmed'||last.verifiedStatus==='gateway'?'check':'alert'):'x')} ${ctrlCmdIco(last.command,last.params||{})} <strong>${esc(ctrlCmdNames[last.command]||last.command)}</strong> · ${statusCopy}（${esc(String(last.status))}${last.autoWoke?' · Auto-woke':''}${last.reason?' · '+esc(last.reason):''}）${last.verifiedText?`<span class="ctrl-verify-badge ${badgeCls}">${ctrlIco(badgeIco,'is-sm')} ${esc(last.verifiedText)}</span>`:''}</span>
-     <small>${esc(last.at)}${canReverify?` · <button type="button" class="button small-button" id="ctrl-reverify-btn" ${busy?'disabled':''}>${ctrlIco('refresh','is-sm')} Re-sync Return</button>`:''}</small>
-    </div>
-    ${last.ok&&last.actualText?`<div class="ctrl-return-box"><div class="ctrl-return-grid"><div class="ctrl-return-item"><small>Expected Target</small><strong>${esc(last.expectedText||'—')}</strong></div><div class="ctrl-return-item"><small>Vehicle Returned</small><strong>${esc(last.actualText)}</strong></div><div class="ctrl-return-item"><small>Source & Timestamp</small><strong>${esc(last.sourceLabel||'—')}${last.returnedAt?' · '+esc(when(last.returnedAt,true)):''}</strong></div></div></div>`:''}
-   </div>`;
-  })():''}
   <div class="ctrl-tabs" role="tablist">${tabsHtml}</div>
   ${body}
   <section class="panel ctrl-history"><div class="panel-head"><div class="ctrl-card-title"><span class="ctrl-card-badge">${ctrlIco('clock')}</span><div><h3>Command Audit Log</h3><p>Showing the latest 20 remote control commands</p></div></div></div><div class="table-wrap"><table><thead><tr><th>Time</th><th>Command</th><th>Parameters</th><th>Result</th><th>Details</th></tr></thead><tbody>${histRows||'<tr><td colspan="5" class="muted">No remote control commands recorded yet</td></tr>'}</tbody></table></div></section>
@@ -2703,6 +2952,10 @@ async function loadControlView(epoch,quiet=false){
   state.controlData=data;state.controlUnlocked=!!data.unlocked;
   $('#view').innerHTML=renderControlView();
   notify('');$('#refresh-status').textContent='Checked at '+when(new Date());
+  if(!data.unlocked&&(data.face_enrolled_count||0)>0&&!faceUi.enrollToken&&faceUi.tab!=='manage'&&faceUi.autoStartedView!=='control:'+epoch){
+   faceUi.autoStartedView='control:'+epoch;
+   startFaceVerify($('#view'),()=>loadControlView(state.epoch,false));
+  }
  }catch(e){if(epoch===state.epoch){notify(e.message,true);$('#refresh-status').textContent='Refresh failed';}}
  finally{if(epoch===state.epoch)$('#refresh-button').disabled=false;}
 }
@@ -2721,55 +2974,132 @@ function confirmControlAction(message){
   dlg.showModal();
  });
 }
-async function sendVehicleControl(command,params={},confirmText=''){
- if(confirmText){
-  const ok=await confirmControlAction(confirmText);
-  if(!ok)return;
+function formatControlConfirmCopy(command,params,spec,customConfirm=''){
+ const name=ctrlCmdNames[command]||command;
+ if(customConfirm)return customConfirm;
+ return `Send command to “${carTitle(currentCar())}” — “${name}” (${spec.expectedText})?`;
+}
+function renderControlExecutionModal(modalState){
+ const {command,params,spec,phase,busy,feed,result}=modalState;
+ const name=ctrlCmdNames[command]||command;
+ const feedHtml=feed.length?`<div class="ctrl-modal-feed">${feed.map(it=>`<div class="ctrl-modal-feed-item"><span>${esc(it.text)}</span><time>${esc(it.ts)}</time></div>`).join('')}</div>`:'';
+ if(phase==='running'){
+  return `<div class="ctrl-modal-shell">
+   <div class="ctrl-modal-cmd"><span class="ctrl-modal-cmd-ico">${ctrlCmdIco(command,params)}</span><div class="ctrl-modal-cmd-meta"><strong>${esc(name)}</strong><small>Target: ${esc(spec.expectedText)}</small></div></div>
+   ${renderTaskBanner(busy)}
+   ${feedHtml}
+   <div class="ctrl-confirm-actions"><button type="button" class="button small-button" id="ctrl-modal-close">Continue in Background</button></div>
+  </div>`;
  }
- const spec=controlExpectSpec(command,params);
- const st=state.controlData?.state?.state||'unknown',waking=st!=='online'&&command!=='wake_up',startedAt=Date.now();
+ const cls=!result.ok?'is-err':(result.verifiedStatus==='confirmed'||result.verifiedStatus==='gateway'?'is-ok':'is-warn');
+ const badgeCls=result.verifiedStatus==='confirmed'?'':(result.verifiedStatus==='gateway'?'is-info':'is-pending');
+ const badgeIco=result.verifiedStatus==='confirmed'?'check':(result.verifiedStatus==='gateway'?'bolt':'clock');
+ const statusCopy=!result.ok?'Execution Failed':(result.verifiedStatus==='confirmed'?'Executed & Return Confirmed':(result.verifiedStatus==='gateway'?'Gateway Delivered':'Sent · Pending Return Check'));
+ const canReverify=result.ok&&result.verifiedStatus!=='confirmed'&&result.verifiedStatus!=='gateway';
+ return `<div class="ctrl-modal-shell">
+  <div class="ctrl-result ${cls} task-flash">
+   <div class="ctrl-result-head">
+    <span class="ctrl-result-main">${ctrlIco(result.ok?(result.verifiedStatus==='confirmed'||result.verifiedStatus==='gateway'?'check':'alert'):'x')} ${ctrlCmdIco(command,params)} <strong>${esc(name)}</strong> · ${statusCopy}（${esc(String(result.status))}${result.autoWoke?' · Auto-woke':''}${result.reason?' · '+esc(result.reason):''}）${result.verifiedText?`<span class="ctrl-verify-badge ${badgeCls}">${ctrlIco(badgeIco,'is-sm')} ${esc(result.verifiedText)}</span>`:''}</span>
+    <small>${esc(result.at)}</small>
+   </div>
+   ${result.ok&&result.actualText?`<div class="ctrl-return-box"><div class="ctrl-return-grid"><div class="ctrl-return-item"><small>Expected Target</small><strong>${esc(result.expectedText||'—')}</strong></div><div class="ctrl-return-item"><small>Vehicle Returned</small><strong>${esc(result.actualText)}</strong></div><div class="ctrl-return-item"><small>Source & Timestamp</small><strong>${esc(result.sourceLabel||'—')}${result.returnedAt?' · '+esc(when(result.returnedAt,true)):''}</strong></div></div></div>`:''}
+  </div>
+  ${feedHtml}
+  <div class="ctrl-confirm-actions">${canReverify?`<button type="button" class="button small-button" id="ctrl-modal-reverify">${ctrlIco('refresh','is-sm')} Re-sync Return</button>`:''}<button type="button" class="button primary" id="ctrl-modal-close">Done & Close</button></div>
+ </div>`;
+}
+async function sendVehicleControl(command,params={},confirmText=''){
+ const dlg=$('#detail-dialog'),eb=$('#detail-eyebrow'),ttl=$('#detail-title'),body=$('#detail-body');
+ const spec=controlExpectSpec(command,params),cmdName=ctrlCmdNames[command]||command;
+ const st=state.controlData?.state?.state||'unknown',waking=st!=='online'&&command!=='wake_up';
+ const msg=formatControlConfirmCopy(command,params,spec,confirmText);
+ let confirmed=false;
+ if(!dlg){
+  confirmed=window.confirm(msg);
+ }else{
+  stopFaceCamera();
+  eb.textContent='VEHICLE CONTROL CONFIRMATION';ttl.textContent=`Confirm Execution: “${cmdName}”`;
+  body.innerHTML=`<div class="ctrl-modal-shell">
+   <div class="ctrl-modal-cmd"><span class="ctrl-modal-cmd-ico">${ctrlCmdIco(command,params)}</span><div class="ctrl-modal-cmd-meta"><strong>${esc(cmdName)}</strong><small>Target: ${esc(spec.expectedText)}</small></div></div>
+   <p style="margin:0;color:#cbd5e1;font-size:13.5px;line-height:1.55">${esc(msg)}${waking?'<br><span class="small muted">Note: Vehicle is asleep/offline; confirming will auto-wake it first.</span>':''}</p>
+   <div class="ctrl-confirm-actions"><button type="button" class="button small-button" id="ctrl-cfm-no">Cancel</button><button type="button" class="button primary" id="ctrl-cfm-yes">Confirm Execute</button></div>
+  </div>`;
+  confirmed=await new Promise(resolve=>{
+   let doneFlag=false;
+   const finish=ans=>{if(doneFlag)return;doneFlag=true;cleanup();if(!ans)dlg.close();resolve(ans);};
+   const onYes=()=>finish(true),onNo=()=>finish(false),onClose=()=>finish(false);
+   function cleanup(){body.querySelector('#ctrl-cfm-yes')?.removeEventListener('click',onYes);body.querySelector('#ctrl-cfm-no')?.removeEventListener('click',onNo);dlg.removeEventListener('close',onClose);}
+   body.querySelector('#ctrl-cfm-yes').addEventListener('click',onYes);
+   body.querySelector('#ctrl-cfm-no').addEventListener('click',onNo);
+   dlg.addEventListener('close',onClose);
+   dlg.showModal();
+  });
+ }
+ if(!confirmed)return;
+
+ const startedAt=Date.now();
  const step3=spec.mode==='oneshot'?'Refresh Current State':(spec.mode==='sync'?'Sync Live Vehicle State':'Await Vehicle Return');
  const steps=command==='wake_up'?['Send Wake Request','Await Vehicle Online','Await Vehicle Return']:['Check & Wake Vehicle','Send Command',step3];
- const rerender=()=>{if(state.view==='control'&&state.controlUnlocked)$('#view').innerHTML=renderControlView();};
  state.controlBusy={
   key:command+':'+JSON.stringify(params||{}),
-  command,label:ctrlCmdNames[command]||command,waking,startedAt,
+  command,label:cmdName,waking,startedAt,
   stage:waking?0:1,
-  title:(waking?'Auto-waking & running: ':'Executing command: ')+(ctrlCmdNames[command]||command),
+  title:(waking?'Auto-waking & running: ':'Executing command: ')+cmdName,
   subtext:waking?'Vehicle asleep/offline; sending wake pulse…':'Sending command via signed vehicle gateway…',
   steps
  };
+ const modalState={command,params,spec,phase:'running',busy:state.controlBusy,feed:[],result:null};
+ const nowTimeStr=()=>new Date().toTimeString().slice(0,8);
+ let modalClosed=false;
+ const onModalClose=()=>{modalClosed=true;};
+ if(dlg){
+  dlg.addEventListener('close',onModalClose,{once:true});
+  eb.textContent='EXECUTION & RETURN STATUS';ttl.textContent=`Executing「${cmdName}”`;
+ }
+ const pushFeed=text=>{modalState.feed.push({text,ts:nowTimeStr()});};
+ const paintModal=()=>{
+  if(!dlg||modalClosed||!dlg.open)return;
+  body.innerHTML=renderControlExecutionModal(modalState);
+  const closeBtn=body.querySelector('#ctrl-modal-close');
+  if(closeBtn)closeBtn.onclick=()=>{modalClosed=true;dlg.close();};
+ };
+ pushFeed(waking?'Vehicle offline/asleep — starting auto-wake…':`Sending command “${cmdName}” to vehicle gateway…`);
  startTaskTimer(startedAt);
- rerender();
+ if(state.view==='control'&&state.controlUnlocked)$('#view').innerHTML=renderControlView();
+ paintModal();
+
  const phaseTimer=waking?setTimeout(()=>{
   if(state.controlBusy&&state.controlBusy.startedAt===startedAt&&state.controlBusy.stage===0){
    state.controlBusy.stage=1;
-   state.controlBusy.title='Sending command: '+(ctrlCmdNames[command]||command);
+   state.controlBusy.title='Sending command: '+cmdName;
    state.controlBusy.subtext='Vehicle awake; sending command to gateway…';
-   rerender();
+   pushFeed('Vehicle woke — dispatching control command…');
+   paintModal();
   }
  },4500):null;
+
  let cmdOk=false,cmdStatus=0,cmdReason='',autoWoke=false,sentAtMs=Date.now();
  try{
   const data=await api('/api/control/command',{method:'POST',body:JSON.stringify({car:state.car,command,params})});
   cmdOk=!!data.ok;cmdStatus=data.status||200;cmdReason=data.reason||data.message||'';autoWoke=!!data.auto_woke;
   if(data.sent_at){const parsed=Date.parse(data.sent_at);if(Number.isFinite(parsed))sentAtMs=parsed;}
+  pushFeed(cmdOk?`Gateway accepted command (HTTP ${cmdStatus}${autoWoke?' · Auto-woke':''}）`:`Command rejected (HTTP ${cmdStatus}${cmdReason?' · '+cmdReason:''}）`);
   if(cmdOk&&state.controlBusy){
    state.controlBusy.stage=2;
    state.controlBusy.title=spec.mode==='oneshot'?'Gateway acked; refreshing state…':'Command sent; waiting for returned state…';
    state.controlBusy.subtext=spec.mode==='sync'?'Waiting for vehicle update & syncing vehicle_data…':'Listening for live telemetry return (Expected: '+spec.expectedText+')…';
-   rerender();
+   paintModal();
   }
  }catch(e){
-  if(String(e.message||'').includes('Control password')){state.controlUnlocked=false;state.controlData={unlocked:false};}
+  if(/Control password|Face Recognition/i.test(String(e.message||''))){state.controlUnlocked=false;state.controlData={unlocked:false};}
   cmdOk=false;cmdStatus=0;cmdReason=e.message||'Failed to send command';
+  pushFeed(`Request error: ${cmdReason}`);
  }finally{
   if(phaseTimer)clearTimeout(phaseTimer);
  }
 
- const sleepMs=ms=>new Promise(r=>setTimeout(r,ms));
  let verifyRes={status:'failed',verifiedOk:false,verifiedText:'',expectedText:spec.expectedText,actualText:'',sourceLabel:'',returnedAt:null,fresh:false};
- if(cmdOk&&state.view==='control'&&state.controlUnlocked){
+ if(cmdOk&&state.controlUnlocked){
   const pullStatus=async()=>{
    const refreshed=await api('/api/control/status?'+new URLSearchParams({car:String(state.car)}));
    state.controlData=refreshed;state.controlUnlocked=!!refreshed.unlocked;
@@ -2783,33 +3113,46 @@ async function sendVehicleControl(command,params={},confirmText=''){
    if(spec.mode==='oneshot'){
     await sleepMs(1400);
     verifyRes=await pullStatus();
+    pushFeed(`Refreshed vehicle state (${verifyRes.actualText||'Online'}）`);
    }else if(spec.mode==='sync'){
     await sleepMs(2200);
-    if(state.controlBusy){state.controlBusy.subtext='Polling live vehicle_data from Tesla API…';rerender();}
+    if(state.controlBusy){state.controlBusy.subtext='Polling live vehicle_data from Tesla API…';}
+    pushFeed('Polling live vehicle_data from Tesla API…');
+    paintModal();
     verifyRes=await syncLive();
     if(verifyRes.status!=='confirmed'){
      await sleepMs(2500);
      verifyRes=await syncLive();
     }
+    pushFeed(`${verifyRes.verifiedText}：${verifyRes.actualText||'—'}`);
    }else{
     let syncedOnce=false;
     for(let i=1;i<=6;i++){
      await sleepMs(i===1?1800:2000);
      verifyRes=await pullStatus();
-     if(verifyRes.status==='confirmed')break;
+     if(verifyRes.status==='confirmed'){
+      pushFeed(`Poll ${i} confirmed returned state: ${verifyRes.actualText}（${verifyRes.sourceLabel}）`);
+      break;
+     }
      if(i===3&&!syncedOnce){
       syncedOnce=true;
-      if(state.controlBusy){state.controlBusy.subtext=`No telemetry change pushed yet (Current: ${verifyRes.actualText||'Unknown'}), polling live vehicle_data…`;rerender();}
+      if(state.controlBusy)state.controlBusy.subtext=`No telemetry change pushed yet (Current: ${verifyRes.actualText||'Unknown'}), polling live vehicle_data…`;
+      pushFeed('No telemetry change pushed yet — triggering live sync…');
+      paintModal();
       verifyRes=await syncLive();
-      if(verifyRes.status==='confirmed')break;
-     }else if(state.controlBusy){
-      state.controlBusy.subtext=`Awaiting vehicle telemetry return (poll ${i}/6 · current: ${verifyRes.actualText||'Unknown'}）`;
-      rerender();
+      if(verifyRes.status==='confirmed'){
+       pushFeed(`Live sync confirmed returned state: ${verifyRes.actualText}`);
+       break;
+      }
+     }else{
+      if(state.controlBusy)state.controlBusy.subtext=`Awaiting vehicle telemetry return (poll ${i}/6 · current: ${verifyRes.actualText||'Unknown'}）`;
+      pushFeed(`Poll ${i}/6 check — current reading “${verifyRes.actualText||'Unknown'}”`);
+      paintModal();
      }
     }
    }
   }catch{}
- }else if(state.view==='control'&&state.controlUnlocked){
+ }else if(state.controlUnlocked){
   try{
    const refreshed=await api('/api/control/status?'+new URLSearchParams({car:String(state.car)}));
    state.controlData=refreshed;state.controlUnlocked=!!refreshed.unlocked;
@@ -2818,19 +3161,180 @@ async function sendVehicleControl(command,params={},confirmText=''){
 
  stopTaskTimer();
  state.controlBusy=null;
- const cmdName=ctrlCmdNames[command]||command;
- state.controlLastResult={
+ const finalResult={
   command,params,ok:cmdOk,status:cmdStatus,autoWoke,reason:cmdReason,sentAtMs,
   verifiedStatus:verifyRes.status,verifiedOk:verifyRes.verifiedOk,verifiedText:verifyRes.verifiedText,
   expectedText:verifyRes.expectedText,actualText:verifyRes.actualText,
   sourceLabel:verifyRes.sourceLabel,returnedAt:verifyRes.returnedAt,
-  justFinished:true,at:when(new Date(),true)
+  at:when(new Date(),true)
  };
+ state.controlLastResult=finalResult;
+ modalState.phase='done';modalState.result=finalResult;
+ if(dlg&&!modalClosed&&dlg.open){
+  ttl.textContent=cmdOk?(verifyRes.status==='confirmed'?`「${cmdName}”Execution Confirmed`:`「${cmdName}”Execution & Return Result`):`「${cmdName}”Execution Failed`;
+  paintModal();
+  const revBtn=body.querySelector('#ctrl-modal-reverify');
+  if(revBtn){
+   revBtn.onclick=()=>withBtnBusy(revBtn,`${ctrlIco('loader','is-sm ctrl-spin')} Checking…`,async()=>{
+    try{
+     await api('/api/control/sync',{method:'POST',body:JSON.stringify({car:state.car})});
+     const refreshed=await api('/api/control/status?'+new URLSearchParams({car:String(state.car)}));
+     state.controlData=refreshed;state.controlUnlocked=!!refreshed.unlocked;
+     const v=verifyControlOutcome(command,params,refreshed,sentAtMs);
+     Object.assign(finalResult,{verifiedStatus:v.status,verifiedOk:v.verifiedOk,verifiedText:v.verifiedText,expectedText:v.expectedText,actualText:v.actualText,sourceLabel:v.sourceLabel,returnedAt:v.returnedAt,at:when(new Date(),true)});
+     pushFeed(`Re-sync return: ${v.verifiedText}（${v.actualText}）`);
+     if(v.status==='confirmed')ttl.textContent=`「${cmdName}”Execution Confirmed`;
+     paintModal();
+     if(state.view==='control'&&state.controlUnlocked)$('#view').innerHTML=renderControlView();
+    }catch(err){toast(err.message||'Verification failed');}
+   });
+  }
+ }
  if(!cmdOk)toast(`${cmdName} failed: ${cmdReason}`);
  else if(verifyRes.status==='confirmed')toast(`${cmdName} verified via return (${verifyRes.actualText}）`);
  else if(verifyRes.status==='gateway')toast(`${cmdName} sent & gateway acknowledged`);
  else toast(`${cmdName} sent, awaiting matching vehicle return`);
  if(state.view==='control')$('#view').innerHTML=renderControlView();
+}
+function renderNavView(){
+ const d=state.navData||{},favsAll=d.favorites||[],hist=d.history||[],carC=d.car_coords||{};
+ const favs=state.navFilterFav?favsAll.filter(x=>x.is_favorite):favsAll;
+ const distText=m=>{if(m==null||!Number.isFinite(Number(m)))return '';const n=Number(m);return n>=1000?`${(n/1000).toFixed(1)} km`:`${Math.round(n)} m`;};
+ const candsHtml=(state.navCandidates||[]).map((c,idx)=>`<div class="nav-item"><div class="nav-item-top"><div class="nav-item-info"><span class="nav-item-title">${ctrlIco('nav','is-sm')} ${esc(c.name)} ${c.distance_m!=null?`<span class="ctrl-pill">${esc(distText(c.distance_m))}</span>`:''}</span><span class="nav-item-addr">${esc(c.formatted_address||c.address||'')} · ${Number(c.lat).toFixed(5)}, ${Number(c.lon).toFixed(5)}</span></div><div class="nav-item-actions"><button type="button" class="button primary small-button" data-nav-cand-send="${idx}">${ctrlIco('nav','is-sm')} Send Nav</button><button type="button" class="button small-button" data-nav-cand-save="${idx}">☆ Favorite</button></div></div></div>`).join('');
+ const favsHtml=favs.map(f=>{
+  const isEd=Number(state.navEditingId)===Number(f.id);
+  const coordTxt=f.lat!=null&&f.lon!=null?`${Number(f.lat).toFixed(5)}, ${Number(f.lon).toFixed(5)}`:'Send by address text';
+  return `<div class="nav-item ${f.is_favorite?'is-fav':''}">
+   <div class="nav-item-top">
+    <div class="nav-item-info">
+     ${isEd?`<div class="nav-search-row"><input id="nav-rename-input" type="text" maxlength="80" value="${esc(f.name)}" placeholder="Enter new name"><button type="button" class="button primary small-button" data-nav-rename-save="${f.id}">Save Name</button><button type="button" class="button small-button" id="nav-rename-cancel">Cancel</button></div>`:`<span class="nav-item-title">${esc(f.name)} ${f.use_count?`<span class="ctrl-pill">Sent ${fmt(f.use_count,0)}x</span>`:''}</span>`}
+     <span class="nav-item-addr">${esc(f.address||f.name)} · ${esc(coordTxt)}</span>
+    </div>
+    <div class="nav-item-actions">
+     <button type="button" class="nav-star-btn ${f.is_favorite?'is-on':''}" data-nav-star="${f.id}" title="${f.is_favorite?'Remove Favorite':'Add Favorite'}">${f.is_favorite?'★':'☆'}</button>
+     <button type="button" class="button primary small-button" data-nav-fav-send="${f.id}">${ctrlIco('nav','is-sm')} Send Nav</button>
+     <button type="button" class="button small-button" data-nav-edit="${f.id}">Rename</button>
+     <button type="button" class="button small-button" data-nav-del="${f.id}">Delete</button>
+    </div>
+   </div>
+  </div>`;
+ }).join('');
+ const recsHtml=(state.navAiRecs||[]).map((r,idx)=>`<div class="nav-item"><div class="nav-item-top"><div class="nav-item-info"><span class="nav-item-title">${ctrlIco(r.source==='ai'?'bolt':'clock','is-sm')} ${esc(r.name)} ${r.distance_m!=null?`<span class="ctrl-pill">${esc(distText(r.distance_m))}</span>`:''}</span><span class="nav-item-addr">${esc(r.reason||'')} · ${esc(r.address||'')}</span></div><div class="nav-item-actions"><button type="button" class="button primary small-button" data-nav-rec-send="${idx}">${ctrlIco('nav','is-sm')} Send Nav</button><button type="button" class="button small-button" data-nav-rec-save="${idx}">☆ Favorite</button></div></div></div>`).join('');
+ const histHtml=hist.map(h=>`<tr><td>${esc(when(h.created_at,true))}</td><td>${esc(h.command==='share'?'Address Share Nav':'GPS Coordinate Nav')}</td><td><code>${esc(JSON.stringify(h.params||{}))}</code></td><td><span class="ctrl-status-tag ${h.ok?'is-ok':'is-err'}">${ctrlIco(h.ok?'check':'x','is-sm')} ${h.ok?'Delivered':'Failed'} (${esc(String(h.status))})</span></td></tr>`).join('');
+ return `<div class="nav-shell">
+  <section class="panel nav-hero">
+   <div class="nav-card-head">
+    <div><h3>${ctrlIco('nav','is-sm')} Send Destination to Car Navigation</h3><p class="small muted">No face verification required — search places for exact GPS coordinates or share an address directly to the vehicle.</p></div>
+    <div class="ctrl-pills"><span class="ctrl-pill is-ok">${ctrlIco('check','is-sm')} No Face Lock · Instant Nav</span><span class="ctrl-pill">State · ${esc(stateNames[d.online_state]||d.online_state||'Unknown')}</span>${carC.lat?`<span class="ctrl-pill">Car @ ${Number(carC.lat).toFixed(4)}, ${Number(carC.lon).toFixed(4)}</span>`:''}</div>
+   </div>
+   <form id="nav-search-form" class="nav-search-row">
+    <input id="nav-query-input" type="text" maxlength="120" value="${esc(state.navQuery||'')}" placeholder="Enter place name or address (e.g., Wanda Plaza / South Station)" required>
+    <button type="submit" class="button primary" id="nav-resolve-btn" ${state.navResolving?'disabled':''}>${state.navResolving?`${ctrlIco('loader','is-sm ctrl-spin')} Resolving…`:`${ctrlIco('nav','is-sm')} Search Place`}</button>
+    <button type="button" class="button small-button" id="nav-send-direct-btn">Send Text Directly</button>
+   </form>
+   ${candsHtml?`<div class="nav-list">${candsHtml}</div>`:''}
+  </section>
+  <div class="nav-columns">
+   <section class="panel nav-card">
+    <div class="nav-card-head">
+     <h3>★ Saved & Favorite Destinations</h3>
+     <div class="nav-item-actions">
+      <button type="button" class="button small-button ${state.navFilterFav?'is-active':''}" id="nav-filter-fav">${state.navFilterFav?'Show All':'Favorites Only'}</button>
+      <button type="button" class="button primary small-button" id="nav-new-toggle">${state.navShowNew?'Close Form':'+ New Destination'}</button>
+     </div>
+    </div>
+    ${state.navShowNew?`<form id="nav-new-form" class="nav-new-form">
+     <div class="ctrl-form-row"><div class="ctrl-field"><label for="nav-new-name">Destination Name</label><input id="nav-new-name" name="name" maxlength="80" placeholder="e.g., Office / Home / Supercharger" required></div><div class="ctrl-field"><label for="nav-new-addr">Address or Landmark (auto-matches GPS)</label><input id="nav-new-addr" name="address" maxlength="200" placeholder="Enter address or landmark"></div></div>
+     <div class="ctrl-form-row"><button type="submit" class="button primary small-button" id="nav-new-submit">Save & Favorite</button><button type="button" class="button small-button" id="nav-new-cancel">Cancel</button></div>
+    </form>`:''}
+    <div class="nav-list">${favsHtml||'<p class="small muted">No saved destinations yet. Add from search results, AI suggestions, or + New Destination.</p>'}</div>
+   </section>
+   <section class="panel nav-card">
+    <div class="nav-card-head">
+     <div><h3>✦ AI Trip Destination Suggestions</h3><p class="small muted">${state.navAiMeta?.model?`By ${esc(state.navAiMeta.model)} recommendations from trip history`:'Suggested from your frequent trips & current time'}</p></div>
+     <button type="button" class="button small-button" id="nav-ai-refresh" ${state.navRecommending?'disabled':''}>${state.navRecommending?`${ctrlIco('loader','is-sm ctrl-spin')} Suggesting…`:`${ctrlIco('refresh','is-sm')} Refresh AI Suggestions`}</button>
+    </div>
+    <div class="nav-list">${recsHtml||(state.navRecommending?'<div class="loading-panel"><div class="loading-dot"></div>AI is analyzing trip history destinations…</div>':'<p class="small muted">Not enough trip history yet; search any place above.</p>')}</div>
+   </section>
+  </div>
+  <section class="panel ctrl-history"><div class="panel-head"><div class="ctrl-card-title"><span class="ctrl-card-badge">${ctrlIco('clock')}</span><div><h3>Navigation History</h3><p>Recent 12 quick-navigation dispatches</p></div></div></div><div class="table-wrap"><table><thead><tr><th>Time</th><th>Method</th><th>Parameters</th><th>Result</th></tr></thead><tbody>${histHtml||'<tr><td colspan="4" class="muted">No navigation dispatch records yet</td></tr>'}</tbody></table></div></section>
+ </div>`;
+}
+async function loadNavView(epoch,quiet=false){
+ $('#refresh-button').disabled=true;$('#refresh-status').textContent='Loading quick navigation…';
+ if(!quiet&&!state.navData)$('#view').innerHTML='<div class="loading-panel"><div class="loading-dot"></div>Loading quick navigation & AI suggestions…</div>';
+ try{
+  const data=await api('/api/nav/list?'+new URLSearchParams({car:String(state.car)}));
+  if(epoch!==state.epoch)return;
+  state.navData=data;
+  $('#view').innerHTML=renderNavView();
+  notify('');$('#refresh-status').textContent='Checked at '+when(new Date());
+  if(!state.navAiRecs.length&&!state.navRecommending){
+   loadNavRecommendations(epoch);
+  }
+ }catch(e){if(epoch===state.epoch){notify(e.message,true);$('#refresh-status').textContent='Refresh failed';}}
+ finally{if(epoch===state.epoch)$('#refresh-button').disabled=false;}
+}
+async function loadNavRecommendations(epoch){
+ state.navRecommending=true;
+ if(state.view==='nav')$('#view').innerHTML=renderNavView();
+ try{
+  const res=await api('/api/nav/recommend',{method:'POST',body:JSON.stringify({car:state.car})});
+  if(epoch!==state.epoch)return;
+  state.navAiRecs=res.recommendations||[];
+  state.navAiMeta={source:res.source,model:res.model};
+ }catch{}
+ finally{
+  state.navRecommending=false;
+  if(epoch===state.epoch&&state.view==='nav')$('#view').innerHTML=renderNavView();
+ }
+}
+async function sendNavToCar(dest){
+ const dlg=$('#detail-dialog'),eb=$('#detail-eyebrow'),ttl=$('#detail-title'),body=$('#detail-body');
+ const name=dest.name||dest.address||'Destination';
+ const startedAt=Date.now();
+ const busy={key:'nav',command:'navigation_gps_request',label:'Send to Car Nav',startedAt,stage:0,title:`Sending navigation to: ${name}`,subtext:'Will auto-wake vehicle if asleep before sending navigation…',steps:['Check & Wake Vehicle','Send to Car','Confirm Receipt']};
+ const feed=[];
+ const nowT=()=>new Date().toTimeString().slice(0,8);
+ let modalClosed=false;
+ const paint=(phase,result=null)=>{
+  if(!dlg||modalClosed||!dlg.open)return;
+  const feedHtml=feed.length?`<div class="ctrl-modal-feed">${feed.map(it=>`<div class="ctrl-modal-feed-item"><span>${esc(it.text)}</span><time>${esc(it.ts)}</time></div>`).join('')}</div>`:'';
+  if(phase==='running'){
+   body.innerHTML=`<div class="ctrl-modal-shell"><div class="ctrl-modal-cmd"><span class="ctrl-modal-cmd-ico">${ctrlIco('nav')}</span><div class="ctrl-modal-cmd-meta"><strong>${esc(name)}</strong><small>${esc(dest.formatted_address||dest.address||'')}</small></div></div>${renderTaskBanner(busy)}${feedHtml}<div class="ctrl-confirm-actions"><button type="button" class="button small-button" id="ctrl-modal-close">Continue in Background</button></div></div>`;
+  }else{
+   const cls=result.ok?'is-ok':'is-err';
+   body.innerHTML=`<div class="ctrl-modal-shell"><div class="ctrl-result ${cls} task-flash"><div class="ctrl-result-head"><span class="ctrl-result-main">${ctrlIco(result.ok?'check':'x')} ${ctrlIco('nav','is-sm')} <strong>${esc(name)}</strong> · ${result.ok?'Sent to Car Navigation':'Send Failed'}（${esc(String(result.status))}${result.autoWoke?' · Auto-woke':''}${result.reason?' · '+esc(result.reason):''}）</span><small>${esc(result.at)}</small></div></div>${feedHtml}<div class="ctrl-confirm-actions"><button type="button" class="button primary" id="ctrl-modal-close">Done & Close</button></div></div>`;
+  }
+  const cb=body.querySelector('#ctrl-modal-close');if(cb)cb.onclick=()=>{modalClosed=true;dlg.close();};
+ };
+ if(dlg){
+  stopFaceCamera();
+  eb.textContent='QUICK NAVIGATION';ttl.textContent=`Send Navigation to “${name}”`;
+  dlg.addEventListener('close',()=>{modalClosed=true;},{once:true});
+  dlg.showModal();
+ }
+ feed.push({text:`Preparing destination “${name}” for vehicle…`,ts:nowT()});
+ startTaskTimer(startedAt);
+ paint('running');
+ let ok=false,status=0,reason='',autoWoke=false;
+ try{
+  busy.stage=1;paint('running');
+  const res=await api('/api/nav/send',{method:'POST',body:JSON.stringify({car:state.car,fav_id:dest.id||null,name,address:dest.formatted_address||dest.address||name,lat:dest.lat,lon:dest.lon,prefer_address:!!dest.prefer_address})});
+  ok=!!res.ok;status=res.status||200;reason=res.reason||res.message||'';autoWoke=!!res.auto_woke;
+  busy.stage=2;
+  feed.push({text:ok?`Vehicle gateway accepted navigation (HTTP ${status}${autoWoke?' · Auto-woke':''}）`:`Send failed (HTTP ${status}${reason?' · '+reason:''}）`,ts:nowT()});
+ }catch(err){
+  ok=false;status=0;reason=err.message||'Failed to send navigation';
+  feed.push({text:`Request failed: ${reason}`,ts:nowT()});
+ }
+ stopTaskTimer();
+ if(dlg&&!modalClosed&&dlg.open){
+  ttl.textContent=ok?`Sent “${name}” to Car`:`Navigation Send Failed`;
+  paint('done',{ok,status,reason,autoWoke,at:when(new Date(),true)});
+ }
+ toast(ok?`Sent “${name}” to car navigation`:`Send Failed：${reason}`);
+ if(state.view==='nav')loadNavView(state.epoch,true);
 }
 const autoExamples=[
  'On weekdays, if parked at Hengda Residence and outside temp is low, heat climate to 21°C at 07:45',
@@ -2865,36 +3369,51 @@ function defaultAutoDraft(){
   actions:[{command:'auto_conditioning_start',params:{}}]
  };
 }
-function ensureControlUnlockModal(){
+async function ensureControlUnlockModal(){
+ stopFaceCamera();
  const dlg=$('#detail-dialog'),eb=$('#detail-eyebrow'),ttl=$('#detail-title'),body=$('#detail-body');
- if(!dlg)return Promise.resolve(false);
+ if(!dlg)return false;
+ let fs={enrolled_count:0,profiles:[]};
+ try{fs=await api('/api/control/face/status');}catch{}
+ faceUi.enrolledCount=fs.enrolled_count||0;faceUi.profiles=fs.profiles||[];
  return new Promise(resolve=>{
-  eb.textContent='CONTROL AUTHORIZATION';ttl.textContent='Control password required to activate or run rules';
-  body.innerHTML=`<form id="auto-unlock-modal-form" class="ctrl-confirm-box"><p>Enter the control password to prevent unintended vehicle actions before enabling or running rules.</p><input id="auto-unlock-pwd" type="password" inputmode="numeric" autocomplete="off" placeholder="Enter control password" style="width:100%;padding:11px 13px;border-radius:10px;border:1px solid #353b47;background:#0e1116;color:#f8fafc;font-size:15px" required><p id="auto-unlock-err" class="error-text" role="alert"></p><div class="ctrl-confirm-actions"><button type="button" class="button small-button" id="auto-unlock-cancel">Cancel</button><button type="submit" class="button primary" id="auto-unlock-submit">Verify & Continue</button></div></form>`;
-  const done=ans=>{cleanup();dlg.close();resolve(ans);};
-  const onCancel=()=>done(false),onClose=()=>{cleanup();resolve(false);};
-  const onSubmit=async e=>{
-   e.preventDefault();
-   const err=body.querySelector('#auto-unlock-err'),btn=body.querySelector('#auto-unlock-submit'),pwd=body.querySelector('#auto-unlock-pwd')?.value||'';
-   if(err)err.textContent='';if(btn)btn.disabled=true;
-   try{
-    await api('/api/control/unlock',{method:'POST',body:JSON.stringify({password:pwd})});
-    state.controlUnlocked=true;
-    if(state.autoData){state.autoData.unlocked=true;state.autoData.control_unlocked=true;}
-    done(true);
-   }catch(ex){
-    if(err)err.textContent=ex.message||'Incorrect control password';
-   }finally{if(btn)btn.disabled=false;}
+  let settled=false;
+  const finish=ans=>{if(settled)return;settled=true;stopFaceCamera();body.onclick=null;body.onsubmit=null;dlg.removeEventListener('close',onClose);dlg.close();resolve(ans);};
+  const onClose=()=>{if(!settled){settled=true;stopFaceCamera();body.onclick=null;body.onsubmit=null;resolve(false);}};
+  eb.textContent='FACE AUTHORIZATION';ttl.textContent='Face Recognition Required';
+  const drawBody=()=>{
+   const hasFace=faceUi.enrolledCount>0&&!faceUi.enrollToken;
+   body.innerHTML=`<div class="ctrl-confirm-box">${hasFace?`<p>To protect live vehicle actions, verify your face before unlocking automation or controls.</p><div class="face-stage" id="face-stage"><video id="face-video" autoplay muted playsinline></video><canvas id="face-overlay"></canvas><div class="face-ring"></div><div class="face-stage-idle">${ctrlIco('faceId','is-lg')}<span>Click below to start camera for face recognition</span></div></div><div class="face-status-pill" id="face-status-text">Click button below to start face recognition</div><div class="ctrl-confirm-actions"><button type="button" class="button small-button" id="face-modal-cancel">Cancel</button><button type="button" class="button primary" id="face-modal-verify">${ctrlIco('faceId','is-sm')} Start Face Recognition</button></div>`:(faceUi.enrollToken?renderFaceManageBlock(faceUi.profiles):`<form id="face-modal-enroll-auth" class="ctrl-lock-form"><p class="small muted">No face enrolled yet. Enter control password first to enroll your face.</p><label for="face-modal-pwd">Control password</label><input id="face-modal-pwd" type="password" inputmode="numeric" autocomplete="off" placeholder="Enter control password" required><p id="face-modal-err" class="error-text" role="alert"></p><div class="ctrl-confirm-actions"><button type="button" class="button small-button" id="face-modal-cancel">Cancel</button><button type="submit" class="button primary">Verify Password & Enroll Face</button></div></form>`)}</div>`;
+   if(faceUi.enrollToken){const vb=body.querySelector('#face-tab-verify');if(vb)vb.hidden=true;}
   };
-  function cleanup(){
-   body.querySelector('#auto-unlock-cancel')?.removeEventListener('click',onCancel);
-   body.querySelector('#auto-unlock-modal-form')?.removeEventListener('submit',onSubmit);
-   dlg.removeEventListener('close',onClose);
-  }
-  body.querySelector('#auto-unlock-cancel').addEventListener('click',onCancel);
-  body.querySelector('#auto-unlock-modal-form').addEventListener('submit',onSubmit);
+  drawBody();
   dlg.addEventListener('close',onClose);
   dlg.showModal();
+  if(faceUi.enrolledCount>0&&!faceUi.enrollToken){
+   startFaceVerify(body,()=>{if(state.autoData){state.autoData.unlocked=true;state.autoData.control_unlocked=true;}finish(true);});
+  }
+  body.onclick=async e=>{
+   if(e.target.closest('#face-modal-cancel')){finish(false);return;}
+   if(e.target.closest('#face-modal-verify')){
+    await startFaceVerify(body,()=>{if(state.autoData){state.autoData.unlocked=true;state.autoData.control_unlocked=true;}finish(true);});
+    return;
+   }
+   if(e.target.closest('#face-enroll-start')){
+    await startFaceEnroll(body,()=>{if(state.autoData){state.autoData.unlocked=true;state.autoData.control_unlocked=true;}finish(true);});
+    return;
+   }
+  };
+  body.onsubmit=async e=>{
+   if(e.target.id!=='face-modal-enroll-auth')return;
+   e.preventDefault();
+   const pwd=body.querySelector('#face-modal-pwd')?.value||'',err=body.querySelector('#face-modal-err');
+   if(err)err.textContent='';
+   try{
+    const res=await api('/api/control/face/enroll-auth',{method:'POST',body:JSON.stringify({password:pwd})});
+    faceUi.enrollToken=res.enroll_token||'';
+    drawBody();
+   }catch(ex){if(err)err.textContent=ex.message||'Incorrect control password';}
+  };
  });
 }
 function autoCondLabel(c){
@@ -3006,7 +3525,7 @@ function renderAutomationStudio(){
 }
 function renderAutomationView(){
  const d=state.autoData;
- if(!d||!d.unlocked)return renderControlLocked('Automation Center Locked','Automation rules can trigger live vehicle commands. Enter the control password before viewing, designing, or managing rules.','Verify & Open Automation','automation');
+ if(!d||!d.unlocked)return renderControlLocked('Automation Center Locked','Automation rules can trigger live vehicle commands. Verify your face before accessing or managing rules.','Start Face Unlock','automation');
  const snap=d.snapshot||{},ntfy=d.ntfy||{ntfy_enabled:true,ntfy_url:'http://64.204.27.192/locrianfifth'},atask=state.autoTask,ares=state.autoTaskResult;
  const statusText={active:'Active',draft_review:'Pending Review',paused:'Paused'};
  const isAutoBusy=(kind,id=null)=>atask&&atask.kind===kind&&(id==null||Number(atask.id)===Number(id));
@@ -3029,7 +3548,7 @@ function renderAutomationView(){
     </div>
    </div>
    <div class="ctrl-pills"><span class="ctrl-pill">${esc(dTxt)} ${esc(sc.start_time||'00:00')}-${esc(sc.end_time||'23:59')}</span>${condPills}${actPills}</div>
-   <div class="auto-rule-meta"><span>Triggered ${fmt(row.trigger_count||0,0)} times</span><span>Cooldown ${fmt(r.cooldown_min||60,0)} min</span><span>${row.last_triggered_at?'Last triggered '+esc(when(row.last_triggered_at,true)):'Never triggered'}</span></div>
+   <div class="auto-rule-meta"><span>Triggered ${fmt(row.trigger_count||0,0)}x</span><span>Cooldown ${fmt(r.cooldown_min||60,0)} min</span><span>${row.last_triggered_at?'Last triggered '+esc(when(row.last_triggered_at,true)):'Never triggered'}</span></div>
   </article>`;
  }).join('');
 
@@ -3044,6 +3563,7 @@ function renderAutomationView(){
      <span class="ctrl-pill">Outside ${fmt(snap.outside_temp)}°C</span>
      <span class="ctrl-pill">Cabin ${fmt(snap.inside_temp)}°C</span>
      <span class="ctrl-pill">Battery ${fmt(snap.battery_level,0)}%</span>
+     <button type="button" class="button small-button" id="auto-face-manage">${ctrlIco('faceId','is-sm')} Faces</button>
      <button type="button" class="button small-button" id="auto-lock-now">Lock Now</button>
     </div>
    </div>
@@ -3085,13 +3605,17 @@ async function loadAutomationView(epoch,quiet=false){
   state.autoData=data;state.controlUnlocked=!!data.unlocked;
   $('#view').innerHTML=renderAutomationView();
   notify('');$('#refresh-status').textContent='Checked at '+when(new Date());
+  if(!data.unlocked&&(data.face_enrolled_count||0)>0&&!faceUi.enrollToken&&faceUi.tab!=='manage'&&faceUi.autoStartedView!=='automation:'+epoch){
+   faceUi.autoStartedView='automation:'+epoch;
+   startFaceVerify($('#view'),()=>loadAutomationView(state.epoch,false));
+  }
  }catch(e){if(epoch===state.epoch){notify(e.message,true);$('#refresh-status').textContent='Refresh failed';}}
  finally{if(epoch===state.epoch)$('#refresh-button').disabled=false;}
 }
 function handleAutoError(err){
- if(String(err?.message||'').includes('Control password')){
+ if(/Control password|Face Recognition/i.test(String(err?.message||''))){
   state.controlUnlocked=false;state.autoData={unlocked:false};
-  if(state.view==='automation')$('#view').innerHTML=renderAutomationView();
+  if(state.view==='automation')loadAutomationView(state.epoch,true);
  }
  toast(err?.message||'Action failed');
 }
@@ -3288,11 +3812,41 @@ document.addEventListener('click',async e=>{
    }catch(err){toast(err.message||'Verification failed');}
   });return;
  }
- if(e.target.closest('#ctrl-lock-now')||e.target.closest('#auto-lock-now')){
-  api('/api/control/lock',{method:'POST',body:'{}'}).then(()=>{
-   state.controlUnlocked=false;state.controlData={unlocked:false};state.autoData={unlocked:false};
-   state.autoDraft=null;state.autoDraftId=null;state.autoDryRun=null;state.controlLastResult=null;
+ if(e.target.closest('#ctrl-face-manage')||e.target.closest('#auto-face-manage')){openFaceManageModal();return;}
+ if(e.target.closest('#face-verify-start')&&!e.target.closest('#detail-dialog')){
+  startFaceVerify($('#view'),()=>state.view==='automation'?loadAutomationView(state.epoch,false):loadControlView(state.epoch,false));return;
+ }
+ if(e.target.closest('#face-enroll-start')&&!e.target.closest('#detail-dialog')){
+  startFaceEnroll($('#view'),()=>state.view==='automation'?loadAutomationView(state.epoch,false):loadControlView(state.epoch,false));return;
+ }
+ if(e.target.closest('#face-tab-manage')&&!e.target.closest('#detail-dialog')){
+  stopFaceCamera();faceUi.tab='manage';
+  $('#view').innerHTML=state.view==='automation'?renderAutomationView():renderControlView();return;
+ }
+ if(e.target.closest('#face-tab-verify')&&!e.target.closest('#detail-dialog')){
+  stopFaceCamera();faceUi.tab='verify';faceUi.enrollToken='';
+  $('#view').innerHTML=state.view==='automation'?renderAutomationView():renderControlView();return;
+ }
+ const delFace=e.target.closest('[data-face-del]');
+ if(delFace&&!e.target.closest('#detail-dialog')){
+  const id=Number(delFace.dataset.faceDel);
+  try{
+   const res=await api('/api/control/face/delete',{method:'POST',body:JSON.stringify({id,enroll_token:faceUi.enrollToken})});
+   faceUi.enrolledCount=res.enrolled_count||0;faceUi.profiles=res.profiles||[];
+   if(state.controlData){state.controlData.face_enrolled_count=faceUi.enrolledCount;state.controlData.face_profiles=faceUi.profiles;}
+   if(state.autoData){state.autoData.face_enrolled_count=faceUi.enrolledCount;state.autoData.face_profiles=faceUi.profiles;}
+   toast('Face profile deleted');
    $('#view').innerHTML=state.view==='automation'?renderAutomationView():renderControlView();
+  }catch(err){toast(err.message||'Delete failed');}
+  return;
+ }
+ if(e.target.closest('#ctrl-lock-now')||e.target.closest('#auto-lock-now')){
+  stopFaceCamera();faceUi.enrollToken='';faceUi.tab='auto';faceUi.autoStartedView='';
+  api('/api/control/lock',{method:'POST',body:'{}'}).then(()=>{
+   state.controlUnlocked=false;state.controlData={unlocked:false,face_enrolled_count:faceUi.enrolledCount,face_profiles:faceUi.profiles};state.autoData={unlocked:false,face_enrolled_count:faceUi.enrolledCount,face_profiles:faceUi.profiles};
+   state.autoDraft=null;state.autoDraftId=null;state.autoDryRun=null;state.controlLastResult=null;
+   if(state.view==='automation')loadAutomationView(state.epoch,true);
+   else loadControlView(state.epoch,true);
    toast('Control Center locked');
   }).catch(err=>toast(err.message));return;
  }
@@ -3500,7 +4054,7 @@ document.addEventListener('click',async e=>{
     $('#view').innerHTML=renderAutomationView();toast('ntfy notification settings saved');
    }).catch(handleAutoError));return;
   }
-  if(e.target.closest('#auto-ntfy-test')){
+ if(e.target.closest('#auto-ntfy-test')){
    const ntfy_url=($('#auto-ntfy-url')?.value||'').trim();
    state.autoNtfyTesting=true;$('#view').innerHTML=renderAutomationView();
    api('/api/automation/notify-test',{method:'POST',body:JSON.stringify({car:state.car,ntfy_url})}).then(res=>{
@@ -3512,8 +4066,60 @@ document.addEventListener('click',async e=>{
    }).finally(()=>{state.autoNtfyTesting=false;if(state.view==='automation')$('#view').innerHTML=renderAutomationView();});return;
   }
  }
+ if(state.view==='nav'){
+  if(e.target.closest('#nav-send-direct-btn')){
+   const q=($('#nav-query-input')?.value||'').trim();
+   if(!q){toast('Please enter a place or address');return;}
+   sendNavToCar({name:q,address:q,prefer_address:true});return;
+  }
+  if(e.target.closest('#nav-filter-fav')){state.navFilterFav=!state.navFilterFav;$('#view').innerHTML=renderNavView();return;}
+  if(e.target.closest('#nav-new-toggle')){state.navShowNew=!state.navShowNew;$('#view').innerHTML=renderNavView();return;}
+  if(e.target.closest('#nav-new-cancel')){state.navShowNew=false;$('#view').innerHTML=renderNavView();return;}
+  if(e.target.closest('#nav-ai-refresh')){loadNavRecommendations(state.epoch);return;}
+  const cs=e.target.closest('[data-nav-cand-send]');
+  if(cs){const c=state.navCandidates[Number(cs.dataset.navCandSend)];if(c)sendNavToCar(c);return;}
+  const cfv=e.target.closest('[data-nav-cand-save]');
+  if(cfv){
+   const c=state.navCandidates[Number(cfv.dataset.navCandSave)];
+   if(c)api('/api/nav/save',{method:'POST',body:JSON.stringify({car:state.car,name:c.name,address:c.formatted_address||c.address||c.name,lat:c.lat,lon:c.lon,source:c.source||'amap',is_favorite:true})}).then(res=>{if(state.navData)state.navData.favorites=res.favorites;toast(`Favorited “${c.name}”`);$('#view').innerHTML=renderNavView();}).catch(err=>toast(err.message));
+   return;
+  }
+  const rs=e.target.closest('[data-nav-rec-send]');
+  if(rs){const r=state.navAiRecs[Number(rs.dataset.navRecSend)];if(r)sendNavToCar(r);return;}
+  const rfv=e.target.closest('[data-nav-rec-save]');
+  if(rfv){
+   const r=state.navAiRecs[Number(rfv.dataset.navRecSave)];
+   if(r)api('/api/nav/save',{method:'POST',body:JSON.stringify({car:state.car,name:r.name,address:r.address||r.name,lat:r.lat,lon:r.lon,source:r.source||'ai',is_favorite:true})}).then(res=>{if(state.navData)state.navData.favorites=res.favorites;toast(`Favorited “${r.name}”`);$('#view').innerHTML=renderNavView();}).catch(err=>toast(err.message));
+   return;
+  }
+  const fs=e.target.closest('[data-nav-fav-send]');
+  if(fs){const f=(state.navData?.favorites||[]).find(x=>x.id===Number(fs.dataset.navFavSend));if(f)sendNavToCar(f);return;}
+  const star=e.target.closest('[data-nav-star]');
+  if(star){
+   const f=(state.navData?.favorites||[]).find(x=>x.id===Number(star.dataset.navStar));
+   if(f)api('/api/nav/save',{method:'POST',body:JSON.stringify({car:state.car,id:f.id,is_favorite:!f.is_favorite})}).then(res=>{if(state.navData)state.navData.favorites=res.favorites;toast(f.is_favorite?'Removed from favorites':'Added to favorites');$('#view').innerHTML=renderNavView();}).catch(err=>toast(err.message));
+   return;
+  }
+  const ed=e.target.closest('[data-nav-edit]');
+  if(ed){state.navEditingId=Number(ed.dataset.navEdit);$('#view').innerHTML=renderNavView();$('#nav-rename-input')?.focus();return;}
+  if(e.target.closest('#nav-rename-cancel')){state.navEditingId=null;$('#view').innerHTML=renderNavView();return;}
+  const rsv=e.target.closest('[data-nav-rename-save]');
+  if(rsv){
+   const id=Number(rsv.dataset.navRenameSave),name=($('#nav-rename-input')?.value||'').trim();
+   if(!name){toast('Please enter a new name');return;}
+   api('/api/nav/save',{method:'POST',body:JSON.stringify({car:state.car,id,name})}).then(res=>{state.navEditingId=null;if(state.navData)state.navData.favorites=res.favorites;toast('Destination renamed');$('#view').innerHTML=renderNavView();}).catch(err=>toast(err.message));
+   return;
+  }
+  const dl=e.target.closest('[data-nav-del]');
+  if(dl){
+   const id=Number(dl.dataset.navDel);
+   api('/api/nav/delete',{method:'POST',body:JSON.stringify({car:state.car,id})}).then(res=>{if(state.navData)state.navData.favorites=res.favorites;toast('Destination deleted');$('#view').innerHTML=renderNavView();}).catch(err=>toast(err.message));
+   return;
+  }
+ }
 });
 document.addEventListener('input',e=>{
+ if(e.target.id==='nav-query-input'){state.navQuery=e.target.value;return;}
  if(e.target.id==='replay-slider'){seekDriveReplay(Number(e.target.value));return;}
  if(state.view==='automation'&&state.autoDraft){
   const d=state.autoDraft;
@@ -3565,17 +4171,54 @@ document.addEventListener('change',e=>{
   }
  }
 });
-document.addEventListener('submit',e=>{
+document.addEventListener('submit',async e=>{
  if(e.target.id==='chat-form'){e.preventDefault();sendChat($('#chat-input')?.value);return;}
- if(e.target.id==='control-unlock-form'){
+ if(e.target.id==='nav-search-form'){
+  e.preventDefault();
+  const q=($('#nav-query-input')?.value||'').trim();
+  if(!q){toast('Please enter a place or address');return;}
+  state.navQuery=q;state.navResolving=true;$('#view').innerHTML=renderNavView();
+  try{
+   const res=await api('/api/nav/resolve',{method:'POST',body:JSON.stringify({car:state.car,query:q})});
+   state.navCandidates=res.candidates||[];
+   if(!state.navCandidates.length)toast('No exact POI match; click Send Text Directly instead');
+  }catch(err){toast(err.message||'Place lookup failed');}
+  finally{state.navResolving=false;if(state.view==='nav')$('#view').innerHTML=renderNavView();}
+  return;
+ }
+ if(e.target.id==='nav-new-form'){
+  e.preventDefault();
+  const name=($('#nav-new-name')?.value||'').trim(),addr=($('#nav-new-addr')?.value||'').trim();
+  if(!name){toast('Please enter a destination name');return;}
+  const btn=$('#nav-new-submit');
+  await withBtnBusy(btn,`${ctrlIco('loader','is-sm ctrl-spin')} Saving…`,async()=>{
+   let lat=null,lon=null,fullAddr=addr||name,src='manual';
+   try{
+    const r=await api('/api/nav/resolve',{method:'POST',body:JSON.stringify({car:state.car,query:addr||name})});
+    const hit=(r.candidates||[])[0];
+    if(hit){lat=hit.lat;lon=hit.lon;fullAddr=hit.formatted_address||hit.address||fullAddr;src=hit.source||'amap';}
+   }catch{}
+   const res=await api('/api/nav/save',{method:'POST',body:JSON.stringify({car:state.car,name,address:fullAddr,lat,lon,source:src,is_favorite:true})});
+   if(state.navData)state.navData.favorites=res.favorites;
+   state.navShowNew=false;toast(`Created & favorited “${name}”`);
+   if(state.view==='nav')$('#view').innerHTML=renderNavView();
+  });
+  return;
+ }
+ if(e.target.id==='face-enroll-auth-form'){
   e.preventDefault();
   const inp=$('#control-password'),err=$('#control-unlock-error'),btn=$('#control-unlock-btn');
   if(err)err.textContent='';if(btn)btn.disabled=true;
-  api('/api/control/unlock',{method:'POST',body:JSON.stringify({password:inp?.value||''})}).then(()=>{
+  api('/api/control/face/enroll-auth',{method:'POST',body:JSON.stringify({password:inp?.value||''})}).then(async res=>{
    if(inp)inp.value='';
-   state.controlUnlocked=true;
-   if(state.view==='automation')loadAutomationView(state.epoch,false);
-   else loadControlView(state.epoch,false);
+   faceUi.enrollToken=res.enroll_token||'';faceUi.tab='enroll';
+   try{
+    const st=await api('/api/control/face/status');
+    faceUi.enrolledCount=st.enrolled_count||0;faceUi.profiles=st.profiles||[];
+    if(state.controlData){state.controlData.face_enrolled_count=faceUi.enrolledCount;state.controlData.face_profiles=faceUi.profiles;}
+    if(state.autoData){state.autoData.face_enrolled_count=faceUi.enrolledCount;state.autoData.face_profiles=faceUi.profiles;}
+   }catch{}
+   $('#view').innerHTML=state.view==='automation'?renderAutomationView():renderControlView();
   }).catch(ex=>{
    if(err)err.textContent=ex.message||'Incorrect control password';
   }).finally(()=>{if(btn)btn.disabled=false;});

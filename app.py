@@ -46,6 +46,9 @@ EN_ERRORS = {
     '未知记录类型':'Unknown record type',
     '控制密码不正确':'Incorrect control password',
     '请先输入控制密码解锁':'Control password required',
+    '请先通过人脸识别解锁控制中心':'Face recognition required to unlock control center',
+    '控制与自动化中心已升级为人脸识别解锁，请先录入并验证人脸':'Control & Automation now require face recognition; enroll or verify a face instead',
+    '人脸录入授权已过期，请重新验证控制密码':'Face enrollment authorization expired; please verify password again',
     '控制服务暂不可用，请稍后重试':'Control service is temporarily unavailable. Please try again later.',
 }
 ZONE = ZoneInfo('Asia/Shanghai')
@@ -1063,6 +1066,26 @@ class Handler(BaseHTTPRequestHandler):
             return int(expiry)>time.time() and hmac.compare_digest(signature,hmac.new(SESSION_SECRET,payload.encode(),hashlib.sha256).hexdigest())
         except (KeyError,ValueError):return False
 
+    def verify_control_password(self,pwd):
+        return hmac.compare_digest(hashlib.sha256(str(pwd or '').encode()).digest(),hashlib.sha256(CONTROL_PASSWORD.encode()).digest())
+
+    def issue_control_cookie(self,secure=''):
+        payload=f"{int(time.time()+1800)}.{secrets.token_urlsafe(16)}"
+        val=payload+'.'+hmac.new(CONTROL_SECRET,payload.encode(),hashlib.sha256).hexdigest()
+        return {'Set-Cookie':'journal_control='+val+'; Path=/; HttpOnly; SameSite=Strict; Max-Age=1800'+secure}
+
+    def issue_enroll_token(self):
+        payload=f"{int(time.time()+600)}.{secrets.token_urlsafe(16)}"
+        sig=hmac.new(CONTROL_SECRET+b':face_enroll',payload.encode(),hashlib.sha256).hexdigest()
+        return payload+'.'+sig
+
+    def verify_enroll_token(self,token):
+        try:
+            expiry,nonce,sig=str(token or '').split('.')
+            payload=expiry+'.'+nonce
+            return int(expiry)>time.time() and hmac.compare_digest(sig,hmac.new(CONTROL_SECRET+b':face_enroll',payload.encode(),hashlib.sha256).hexdigest())
+        except ValueError:return False
+
     def control_authenticated(self):
         try:
             cookies=SimpleCookie();cookies.load(self.headers.get('Cookie',''))
@@ -1169,30 +1192,73 @@ class Handler(BaseHTTPRequestHandler):
                 return
             except psycopg.Error:
                 return self.respond({'error': 'data_unavailable'}, 503)
-        if path not in ('/api/login','/api/logout','/api/ai/chat','/api/ai/chat/clear','/api/ai/insight','/api/ai/drive-name','/api/drive-name','/api/control/unlock','/api/control/lock','/api/control/command','/api/control/sync','/api/control/oauth-start','/api/control/oauth-exchange','/api/automation/design','/api/automation/resolve-place','/api/automation/dry-run','/api/automation/save','/api/automation/status','/api/automation/delete','/api/automation/run','/api/automation/notify-save','/api/automation/notify-test'):return self.respond({'error':'未找到接口'},404)
+        if path not in ('/api/login','/api/logout','/api/ai/chat','/api/ai/chat/clear','/api/ai/insight','/api/ai/drive-name','/api/drive-name','/api/nav/resolve','/api/nav/recommend','/api/nav/save','/api/nav/delete','/api/nav/send','/api/control/unlock','/api/control/lock','/api/control/face/enroll-auth','/api/control/face/enroll','/api/control/face/delete','/api/control/face/verify','/api/control/command','/api/control/sync','/api/control/oauth-start','/api/control/oauth-exchange','/api/automation/design','/api/automation/resolve-place','/api/automation/dry-run','/api/automation/save','/api/automation/status','/api/automation/delete','/api/automation/run','/api/automation/notify-save','/api/automation/notify-test'):return self.respond({'error':'未找到接口'},404)
         # Only same-origin browser requests may change the local session.
         origin=self.headers.get('Origin')
         if origin and urlsplit(origin).netloc!=self.headers.get('Host'):return self.respond({'error':'请求来源不匹配'},403)
         secure='; Secure' if self.headers.get('X-Forwarded-Proto')=='https' else ''
+        if path.startswith('/api/nav/'):
+            if not self.authenticated():return self.respond({'error':'请先登录'},401)
+            size=int(self.headers.get('Content-Length','0'))
+            if size<0 or size>65536:return self.respond({'error':'无效请求'},400)
+            body=self.rfile.read(size) if size else b'{}'
+            if path in ('/api/nav/resolve','/api/nav/recommend'):
+                return self.proxy_ai('POST',body)
+            code,res=self.fetch_collector_control('POST','/nav/'+path.split('/')[-1],body)
+            return self.respond(res,code)
         if path=='/api/control/unlock':
+            if not self.authenticated():return self.respond({'error':'请先登录'},401)
+            return self.respond({'unlocked':False,'face_required':True,'error':'控制与自动化中心已升级为人脸识别解锁，请先录入并验证人脸'},403)
+        if path=='/api/control/face/enroll-auth':
             if not self.authenticated():return self.respond({'error':'请先登录'},401)
             size=int(self.headers.get('Content-Length','0'))
             if size<1 or size>4096:return self.respond({'error':'无效请求'},400)
             try:data=json.loads(self.rfile.read(size))
             except (ValueError,UnicodeDecodeError):return self.respond({'error':'无效请求'},400)
             pwd=str(data.get('password','')) if isinstance(data,dict) else ''
-            if hmac.compare_digest(hashlib.sha256(pwd.encode()).digest(),hashlib.sha256(CONTROL_PASSWORD.encode()).digest()):
-                payload=f"{int(time.time()+1800)}.{secrets.token_urlsafe(16)}"
-                val=payload+'.'+hmac.new(CONTROL_SECRET,payload.encode(),hashlib.sha256).hexdigest()
-                return self.respond({'unlocked':True},extras={'Set-Cookie':'journal_control='+val+'; Path=/; HttpOnly; SameSite=Strict; Max-Age=1800'+secure})
+            if self.verify_control_password(pwd):
+                return self.respond({'ok':True,'enroll_token':self.issue_enroll_token(),'expires_in':600})
             time.sleep(.5)
-            return self.respond({'unlocked':False,'error':'控制密码不正确'},403)
+            return self.respond({'ok':False,'error':'控制密码不正确'},403)
+        if path in ('/api/control/face/enroll','/api/control/face/delete'):
+            if not self.authenticated():return self.respond({'error':'请先登录'},401)
+            size=int(self.headers.get('Content-Length','0'))
+            if size<1 or size>65536:return self.respond({'error':'无效请求'},400)
+            raw=self.rfile.read(size)
+            try:data=json.loads(raw)
+            except (ValueError,UnicodeDecodeError):return self.respond({'error':'无效请求'},400)
+            if not isinstance(data,dict):return self.respond({'error':'无效请求'},400)
+            tok_ok=self.verify_enroll_token(data.get('enroll_token'))
+            pwd_ok=('password' in data) and self.verify_control_password(data.get('password'))
+            if not (tok_ok or pwd_ok):
+                time.sleep(.4)
+                return self.respond({'ok':False,'error':'人脸录入授权已过期，请重新验证控制密码'},403)
+            suffix='/face/enroll' if path.endswith('/enroll') else '/face/delete'
+            clean_payload={k:v for k,v in data.items() if k not in ('password','enroll_token')}
+            code,res=self.fetch_collector_control('POST',suffix,json.dumps(clean_payload).encode())
+            extras=None
+            if path.endswith('/enroll') and code==200 and res.get('ok'):
+                extras=self.issue_control_cookie(secure)
+                res={**res,'unlocked':True}
+            elif path.endswith('/delete') and code==200 and res.get('enrolled_count',1)==0:
+                extras={'Set-Cookie':'journal_control=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0'+secure}
+                res={**res,'unlocked':False}
+            return self.respond(res,code,extras=extras)
+        if path=='/api/control/face/verify':
+            if not self.authenticated():return self.respond({'error':'请先登录'},401)
+            size=int(self.headers.get('Content-Length','0'))
+            if size<1 or size>65536:return self.respond({'error':'无效请求'},400)
+            body=self.rfile.read(size)
+            code,res=self.fetch_collector_control('POST','/face/verify',body)
+            extras=self.issue_control_cookie(secure) if (code==200 and res.get('ok')) else None
+            if code==200 and res.get('ok'):res={**res,'unlocked':True}
+            return self.respond(res,code,extras=extras)
         if path=='/api/control/lock':
             if not self.authenticated():return self.respond({'error':'请先登录'},401)
             return self.respond({'unlocked':False},extras={'Set-Cookie':'journal_control=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0'+secure})
         if path.startswith('/api/control/'):
             if not self.authenticated():return self.respond({'error':'请先登录'},401)
-            if not self.control_authenticated():return self.respond({'unlocked':False,'error':'请先输入控制密码解锁'},403)
+            if not self.control_authenticated():return self.respond({'unlocked':False,'face_required':True,'error':'请先通过人脸识别解锁控制中心'},403)
             size=int(self.headers.get('Content-Length','0'))
             if size<0 or size>65536:return self.respond({'error':'无效请求'},400)
             body=self.rfile.read(size) if size else b'{}'
@@ -1201,7 +1267,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond(res,code)
         if path.startswith('/api/automation/'):
             if not self.authenticated():return self.respond({'error':'请先登录'},401)
-            if not self.control_authenticated():return self.respond({'unlocked':False,'error':'请先输入控制密码解锁'},403)
+            if not self.control_authenticated():return self.respond({'unlocked':False,'face_required':True,'error':'请先通过人脸识别解锁控制中心'},403)
             size=int(self.headers.get('Content-Length','0'))
             if size<0 or size>65536:return self.respond({'error':'无效请求'},400)
             body=self.rfile.read(size) if size else b'{}'
@@ -1260,6 +1326,13 @@ class Handler(BaseHTTPRequestHandler):
                 '/vendor/draco/draco_decoder.js':'vendor/draco/draco_decoder.js',
                 '/vendor/draco/draco_decoder.wasm':'vendor/draco/draco_decoder.wasm',
                 '/vendor/draco/draco_wasm_wrapper.js':'vendor/draco/draco_wasm_wrapper.js',
+                '/vendor/face/face-api.esm.js':'vendor/face/face-api.esm.js',
+                '/vendor/face/model/tiny_face_detector_model-weights_manifest.json':'vendor/face/model/tiny_face_detector_model-weights_manifest.json',
+                '/vendor/face/model/tiny_face_detector_model.bin':'vendor/face/model/tiny_face_detector_model.bin',
+                '/vendor/face/model/face_landmark_68_tiny_model-weights_manifest.json':'vendor/face/model/face_landmark_68_tiny_model-weights_manifest.json',
+                '/vendor/face/model/face_landmark_68_tiny_model.bin':'vendor/face/model/face_landmark_68_tiny_model.bin',
+                '/vendor/face/model/face_recognition_model-weights_manifest.json':'vendor/face/model/face_recognition_model-weights_manifest.json',
+                '/vendor/face/model/face_recognition_model.bin':'vendor/face/model/face_recognition_model.bin',
                 '/style.css':'style.css','/tesla.css':'tesla.css',
             }
             if url.path not in files:return self.respond({'error':'页面不存在'},404)
@@ -1300,9 +1373,19 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond({'error':'未找到该行程'},404)
             return self.respond({**route, 'amap': static_route(route)})
         if not self.authenticated():return self.respond({'error':'请先登录'},401)
+        if url.path=='/api/nav/list':
+            car_id=number(q,'car',1)
+            code,res=self.fetch_collector_control('GET',f'/nav/list?car={car_id}')
+            return self.respond(res,code)
+        if url.path=='/api/control/face/status':
+            code,fs=self.fetch_collector_control('GET','/face/status')
+            if code>=500:fs={'enrolled_count':0,'profiles':[]}
+            return self.respond({'unlocked':self.control_authenticated(),'face_required':True,**fs})
         if url.path=='/api/control/status':
             if not self.control_authenticated():
-                return self.respond({'unlocked':False})
+                code,fs=self.fetch_collector_control('GET','/face/status')
+                if code>=500:fs={'enrolled_count':0,'profiles':[]}
+                return self.respond({'unlocked':False,'face_required':True,'face_enrolled_count':fs.get('enrolled_count',0),'face_profiles':fs.get('profiles',[])})
             car_id=number(q,'car',1)
             code,ctrl=self.fetch_collector_control('GET',f'/status?car={car_id}')
             with db() as c:
@@ -1312,7 +1395,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond({**ctrl,'unlocked':True,'telemetry':snap,'latest':latest,'state':vstate},200 if code<500 else code)
         if url.path=='/api/automation/list':
             if not self.control_authenticated():
-                return self.respond({'unlocked':False})
+                code,fs=self.fetch_collector_control('GET','/face/status')
+                if code>=500:fs={'enrolled_count':0,'profiles':[]}
+                return self.respond({'unlocked':False,'face_required':True,'face_enrolled_count':fs.get('enrolled_count',0),'face_profiles':fs.get('profiles',[])})
             req=urllib.request.Request('http://assistant:8081/automation/list'+('?'+url.query if url.query else ''),headers={'Content-Type':'application/json'})
             opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
             try:

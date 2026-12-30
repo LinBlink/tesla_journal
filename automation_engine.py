@@ -126,10 +126,10 @@ def haversine_m(lat1, lon1, lat2, lon2):
     return EARTH_R * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
 
 
-def _amap_place_lookup(keyword, bias_lat=None, bias_lon=None, extra_cities=None):
+def _amap_place_candidates(keyword, bias_lat=None, bias_lon=None, extra_cities=None, limit=6):
     key = os.environ.get('AMAP_WEB_SERVICE_KEY', '') or AMAP_KEY
     if not key or not keyword:
-        return None
+        return []
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     city_hints = []
     if bias_lat is not None and bias_lon is not None:
@@ -152,7 +152,8 @@ def _amap_place_lookup(keyword, bias_lat=None, bias_lon=None, extra_cities=None)
             city_hints.append(s)
     city_hints.append(None)
 
-    fallback_candidates = []
+    seen = set()
+    candidates = []
     for chint in city_hints:
         try:
             params = {'key': key, 'keywords': keyword, 'offset': 10, 'extensions': 'base'}
@@ -162,9 +163,7 @@ def _amap_place_lookup(keyword, bias_lat=None, bias_lon=None, extra_cities=None)
             url = 'https://restapi.amap.com/v3/place/text?' + urllib.parse.urlencode(params)
             with opener.open(url, timeout=8) as r:
                 data = json.load(r)
-            pois = data.get('pois') or []
-            candidates = []
-            for p in pois:
+            for p in (data.get('pois') or []):
                 loc = str(p.get('location') or '')
                 if ',' not in loc:
                     continue
@@ -172,26 +171,70 @@ def _amap_place_lookup(keyword, bias_lat=None, bias_lon=None, extra_cities=None)
                 wlat, wlon = gcj02_to_wgs84(gy, gx)
                 dist = haversine_m(bias_lat, bias_lon, wlat, wlon) if (bias_lat is not None and bias_lon is not None) else 0.0
                 pname = str(p.get('name') or keyword)
+                k = (pname, round(wlat, 4), round(wlon, 4))
+                if k in seen:
+                    continue
+                seen.add(k)
                 exact_rank = 0 if keyword in pname else 1
+                addr_str = f"{p.get('cityname', '')}{p.get('adname', '')}{p.get('address', '')}".strip()
                 candidates.append((exact_rank, dist, {
                     'name': pname,
                     'lat': wlat,
                     'lon': wlon,
                     'radius_m': 250,
+                    'distance_m': round(dist) if (bias_lat is not None and bias_lon is not None) else None,
                     'source': 'amap',
-                    'formatted_address': f"{p.get('cityname', '')}{p.get('adname', '')}{p.get('address', '')} ({pname})",
+                    'formatted_address': f"{addr_str} ({pname})" if addr_str else pname,
                 }))
-            if candidates:
+            if candidates and (candidates[0][0] == 0 or chint is None):
                 candidates.sort(key=lambda item: (item[0], item[1]))
-                if candidates[0][0] == 0 or chint is None:
-                    return candidates[0][2]
-                fallback_candidates.extend(candidates)
+                if len(candidates) >= limit or chint is None:
+                    break
         except Exception:
             continue
-    if fallback_candidates:
-        fallback_candidates.sort(key=lambda item: (item[0], item[1]))
-        return fallback_candidates[0][2]
-    return None
+    candidates.sort(key=lambda item: (item[0], item[1]))
+    return [item[2] for item in candidates[:limit]]
+
+
+def _amap_place_lookup(keyword, bias_lat=None, bias_lon=None, extra_cities=None):
+    hits = _amap_place_candidates(keyword, bias_lat=bias_lat, bias_lon=bias_lon, extra_cities=extra_cities, limit=5)
+    return hits[0] if hits else None
+
+
+def resolve_place_candidates(c, query, bias_lat=None, bias_lon=None, limit=6):
+    """Return multiple local + Amap destination candidates for quick navigation."""
+    q = str(query or '').strip()
+    if not q:
+        return []
+    out = []
+    seen = set()
+    extra_cities = []
+    if c is not None:
+        for gf in c.execute('SELECT name, latitude, longitude, radius FROM geofences WHERE name ILIKE %s ORDER BY id LIMIT 4', (f'%{q}%',)).fetchall():
+            if gf['latitude'] is None or gf['longitude'] is None:
+                continue
+            lat, lon = round(float(gf['latitude']), 6), round(float(gf['longitude']), 6)
+            dist = round(haversine_m(bias_lat, bias_lon, lat, lon)) if (bias_lat is not None and bias_lon is not None) else None
+            seen.add((gf['name'], round(lat, 4), round(lon, 4)))
+            out.append({'name': gf['name'], 'lat': lat, 'lon': lon, 'distance_m': dist, 'source': 'geofence', 'formatted_address': gf['name']})
+        for addr in c.execute("SELECT DISTINCT ON (display_name) display_name, name, latitude, longitude FROM addresses WHERE latitude IS NOT NULL AND longitude IS NOT NULL AND (display_name ILIKE %s OR name ILIKE %s) ORDER BY display_name, id DESC LIMIT 4", (f'%{q}%', f'%{q}%')).fetchall():
+            lat, lon = round(float(addr['latitude']), 6), round(float(addr['longitude']), 6)
+            pname = addr['name'] or str(addr['display_name']).split(',')[0]
+            k = (pname, round(lat, 4), round(lon, 4))
+            if k in seen:
+                continue
+            seen.add(k)
+            dist = round(haversine_m(bias_lat, bias_lon, lat, lon)) if (bias_lat is not None and bias_lon is not None) else None
+            out.append({'name': pname, 'lat': lat, 'lon': lon, 'distance_m': dist, 'source': 'addresses', 'formatted_address': addr['display_name']})
+        city_rows = c.execute("SELECT city FROM addresses WHERE city IS NOT NULL AND trim(city) <> '' GROUP BY city ORDER BY count(*) DESC, max(id) DESC LIMIT 8").fetchall()
+        extra_cities = [r['city'] for r in city_rows if r.get('city')]
+    for cand in _amap_place_candidates(q, bias_lat=bias_lat, bias_lon=bias_lon, extra_cities=extra_cities, limit=limit):
+        k = (cand['name'], round(cand['lat'], 4), round(cand['lon'], 4))
+        if k in seen:
+            continue
+        seen.add(k)
+        out.append(cand)
+    return out[:limit]
 
 
 def resolve_location(c, name, bias_lat=None, bias_lon=None):

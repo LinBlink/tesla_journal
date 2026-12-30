@@ -20,6 +20,7 @@ window.Journal = (() => {
  };
  const groups = [
   {key:'overview',name:tr('车辆总览','Overview'),views:['overview']},
+  {key:'nav',name:tr('快速导航','Quick Nav'),views:['nav']},
   {key:'control',name:tr('远程控制','Controls'),views:['control']},
   {key:'automation',name:tr('自动化','Automation'),views:['automation']},
   {key:'drives',name:tr('行程中心','Trips'),views:['drives','routes','positions'],countKey:'drives'},
@@ -37,9 +38,10 @@ window.Journal = (() => {
  };
  const groupOf = view => groups.find(g=>g.views.includes(view));
  const has = view => Object.hasOwn(titles,view);
- const noDates = ['control','automation','assistant','reports','alerts','updates','geofences','data','monitor','calendar','yearbook'];
+ const noDates = ['nav','control','automation','assistant','reports','alerts','updates','geofences','data','monitor','calendar','yearbook'];
  function setup(sections,icons) {
   for (const [key,[name,description]] of Object.entries(titles)) sections[key]={name,title:name,description};
+  icons.nav='M3 11l18-8-8 18-2.5-7.5L3 11z';
   icons.control='M12 3v3 M12 18v3 M5.6 5.6l2.1 2.1 M16.3 16.3l2.1 2.1 M3 12h3 M18 12h3 M5.6 18.4l2.1-2.1 M16.3 7.7l2.1-2.1 M12 12m-3.2 0a3.2 3.2 0 1 0 6.4 0a3.2 3.2 0 1 0-6.4 0';
   icons.automation='M4 6h5 M15 6h5 M9 6a2 2 0 1 0 4 0a2 2 0 1 0-4 0 M4 18h5 M15 18h5 M9 18a2 2 0 1 0 4 0a2 2 0 1 0-4 0 M12 8v8 M7 12h10';
   icons.health='M3 12h5l3-8 4 16 2-8h4 M4 7V5h3 M17 19h3v-2';
@@ -53,7 +55,7 @@ window.Journal = (() => {
    const [key,name]=links[i];a.href='#'+key;a.dataset.tab=key;a.innerHTML=`<span>${icon(key)}</span>${name}`;
   });
   const sheet=dock.querySelector('.more-sheet'), logout=sheet.querySelector('#mobile-logout');
-  sheet.innerHTML=groups.filter(g=>['control','automation','health','life','data'].includes(g.key)).map(g=>`<div>
+  sheet.innerHTML=groups.filter(g=>['nav','control','automation','health','life','data'].includes(g.key)).map(g=>`<div>
    <strong>${g.name}</strong><div class="j-mobile-items">${g.views.map(k=>`<a href="#${k}">${labels[k]||sections[k].name}</a>`).join('')}</div></div>`).join('');
   sheet.append(logout);
   document.addEventListener('click',event=>{if(!event.target.closest('#mobile-more'))document.querySelector('#mobile-more').open=false;});

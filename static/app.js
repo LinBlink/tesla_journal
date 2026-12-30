@@ -14,8 +14,9 @@ const icons={overview:'M3 3h6v6H3z M15 3h6v6h-6z M3 15h6v6H3z M15 15h6v6h-6z',co
 const icon=name=>`<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${icons[name]||icons.info}"/></svg>`;
 const sections={
  overview:{name:'车辆总览',title:'车辆总览',description:'车辆状态、能量与行程，一目了然。'},
- control:{name:'远程控制',title:'远程控制中心',description:'需输入控制密码解锁，集中管理门锁、空调、充电、影音、导航与系统设置。'},
- automation:{name:'自动化',title:'AI 自动化中心',description:'需输入控制密码解锁，用自然语言让 AI 设计触发条件与控车流程，人工复核后定时自动执行。'},
+ nav:{name:'快速导航',title:'车机快速导航',description:'无需人脸解锁，快速搜索地点发送至车机导航，管理收藏目的地并获取 AI 行程推荐。'},
+ control:{name:'远程控制',title:'远程控制中心',description:'需人脸识别解锁，集中管理门锁、空调、充电、影音、导航与系统设置。'},
+ automation:{name:'自动化',title:'AI 自动化中心',description:'需人脸识别解锁，用自然语言让 AI 设计触发条件与控车流程，人工复核后定时自动执行。'},
  assistant:{name:'AI 助手',title:'AI 车务助手',description:'定时分析车辆状态、历史、行程与充电，支持随时提问。'},
  alerts:{name:'车辆告警',title:'车辆告警提示',description:'集中查看车辆上报的故障提示、驾驶事件与安全提醒。'},
  drives:{name:'行程记录',title:'行程记录',description:'回看每段行程的距离、时长、速度与沿途采样。',empty:'尚无行程记录',hint:'完成一次行驶后，这里会展示行程详情。',columns:[['id','编号'],['custom_name','行程名称'],['drive_score','AI 评分'],['start_date','出发时间'],['start_location','出发地点'],['end_location','到达地点'],['distance','距离'],['rated_range_achievement','表显达成率'],['duration_min','时长'],['speed_max','最高车速'],['end_date','状态']]},
@@ -29,7 +30,7 @@ const sections={
  payback:{name:'回本测算',title:'车辆回本测算',description:'以 35 万元总成本、每公里 1.5 元折算的回本进度与明细。'},
  listening:{name:'听歌历史',title:'车机听歌历史',description:'回看车机播放曲目、歌手、音源与轨迹关联记录。'}
 };
-const state={cars:[],labels:{},car:null,view:'overview',drivingHoursPeriod:'day',page:1,size:25,q:'',from:'',to:'',metric:'battery_level',mapMode:'dark',routeDrive:'latest',routeView:'track',heatmap:null,batteryHealth:null,listeningData:null,listeningQuery:'',alertsExpanded:true,alertsFilter:'all',alertsQuery:'',demoDoors:false,hide2dLabels:false,controlUnlocked:false,controlData:null,controlTab:'security',controlSeat:0,controlLastResult:null,controlOAuthState:'',controlOAuthUrl:'',autoData:null,autoDraft:null,autoDraftId:null,autoPrompt:'',autoDesigner:'',autoModel:'',autoDryRun:null,autoDesigning:false,tpmsVisible:{tpms_pressure_fl:true,tpms_pressure_fr:true,tpms_pressure_rl:true,tpms_pressure_rr:true,outside_temp:true},summary:null,series:{points:[],total:0},records:null,epoch:0,detailEpoch:0};
+const state={cars:[],labels:{},car:null,view:'overview',drivingHoursPeriod:'day',page:1,size:25,q:'',from:'',to:'',metric:'battery_level',mapMode:'dark',routeDrive:'latest',routeView:'track',heatmap:null,batteryHealth:null,listeningData:null,listeningQuery:'',alertsExpanded:true,alertsFilter:'all',alertsQuery:'',demoDoors:false,hide2dLabels:false,controlUnlocked:false,controlData:null,controlTab:'security',controlSeat:0,controlLastResult:null,controlOAuthState:'',controlOAuthUrl:'',navData:null,navQuery:'',navCandidates:[],navAiRecs:[],navAiMeta:null,navShowNew:false,navEditingId:null,navFilterFav:false,navResolving:false,navRecommending:false,autoData:null,autoDraft:null,autoDraftId:null,autoPrompt:'',autoDesigner:'',autoModel:'',autoDryRun:null,autoDesigning:false,tpmsVisible:{tpms_pressure_fl:true,tpms_pressure_fr:true,tpms_pressure_rl:true,tpms_pressure_rr:true,outside_temp:true},summary:null,series:{points:[],total:0},records:null,epoch:0,detailEpoch:0};
 let searchTimeout;
 const NAV_GROUPS=Journal.groups;
 const renderSubTabs=Journal.tabs;
@@ -40,7 +41,7 @@ async function api(path,options={}){
  let data;try{data=await r.json();}catch{throw new Error('服务响应异常，请稍后重试');}
  if(!r.ok){if(r.status===401 && !path.endsWith('/login'))showLogin();throw new Error(data.message||data.error||'数据读取失败');}return data;
 }
-function showLogin(){state.epoch++;$('#application').hidden=true;$('#login-screen').hidden=false;}
+function showLogin(){stopFaceCamera();state.epoch++;$('#application').hidden=true;$('#login-screen').hidden=false;}
 function query(extra={}){const p=new URLSearchParams({car:String(state.car),...extra});if(state.from)p.set('from',state.from);if(state.to)p.set('to',state.to);return p.toString();}
 function toast(text){$('#toast').textContent=text;$('#toast').hidden=false;setTimeout(()=>$('#toast').hidden=true,3500);}
 function notify(text,error=false){const n=$('#notice');n.textContent=text;n.classList.toggle('error',error);n.hidden=!text;}
@@ -549,8 +550,6 @@ async function loadListeningView(epoch,quiet){
  finally{if(epoch===state.epoch)$('#refresh-button').disabled=false;}
 }
 const drivingHourPeriods={day:'今天',week:'本周',month:'本月',year:'本年'};
-const drivingHourBands={am:'00:00–12:00',pm:'12:00–24:00'};
-let drivingHourBand='am';
 
 function renderDrivingHoursPanel(){
  return `<section class="panel driving-hours" id="driving-hours" aria-labelledby="driving-hours-title">
@@ -585,8 +584,7 @@ function renderDrivingHourGrid(data){
  const dateFormat=new Intl.DateTimeFormat('zh-CN',{timeZone:'UTC',month:'short',...(year?{}:{day:'numeric'})});
  const peak=Math.max(0,...data.rows.flatMap(row=>row.hours.map(value=>value??0)));
  const hourText=h=>String(h).padStart(2,'0')+':00';
- const half=h=>h<12?'am':'pm';
- const header=Array.from({length:24},(_,i)=>`<th scope="col" data-hour-half="${half(i)}">${i%3===0?hourText(i):''}</th>`).join('');
+ const header=Array.from({length:24},(_,i)=>`<th scope="col">${i%3===0?hourText(i):''}</th>`).join('');
  function renderCell(dateLabel,value,h){
   if(value===null)return '<span class="driving-hour-cell is-future"></span>';
   const label=`${dateLabel} ${hourText(h)}–${hourText(h+1)} · ${drivingHourDuration(value)}`;
@@ -595,18 +593,16 @@ function renderDrivingHourGrid(data){
  }
  const rows=data.rows.map(row=>{
   const dateLabel=dateFormat.format(new Date(row.date+'T00:00:00Z'));
-  const hours=row.hours.map((value,h)=>`<td data-hour-half="${half(h)}">${renderCell(dateLabel,value,h)}</td>`).join('');
+  const hours=row.hours.map((value,h)=>`<td>${renderCell(dateLabel,value,h)}</td>`).join('');
   return `<tr><th scope="row">${esc(dateLabel)}</th>${hours}</tr>`;
  }).join('');
  const day=data.period==='day', first=data.rows[0];
  const firstLabel=first?dateFormat.format(new Date(first.date+'T00:00:00Z')):'';
  const mobileDay=day&&first?`<div class="driving-hours-mobile-day">${first.hours.map((v,h)=>
   `<div><time>${hourText(h)}</time>${renderCell(firstLabel,v,h)}</div>`).join('')}</div>`:'';
- const bands=day?'':`<div class="driving-hours-bands chart-tabs" role="group" aria-label="选择小时段">${Object.entries(drivingHourBands).map(([key,label])=>
-  `<button type="button" data-driving-band-choice="${key}" class="${key===drivingHourBand?'active':''}" aria-pressed="${key===drivingHourBand}">${label}</button>`).join('')}</div>`;
  return `<div class="driving-hours-meta"><strong>${drivingHourDuration(data.total_seconds)}</strong><span>累计驾驶时长</span>${year?'<span class="muted">按月累计同一小时的驾驶时长</span>':''}</div>
-  <div class="driving-hours-plot" data-driving-layout="${data.period}" data-driving-band="${drivingHourBand}">
-   ${bands}${mobileDay}<div class="driving-hours-scroll" tabindex="0" role="region" aria-label="按小时查看驾驶时长"><table><thead><tr><th scope="col"></th>${header}</tr></thead><tbody>${rows}</tbody></table></div>
+  <div class="driving-hours-plot" data-driving-layout="${data.period}">
+   ${mobileDay}<div class="driving-hours-scroll" tabindex="0" role="region" aria-label="按小时查看驾驶时长"><table><thead><tr><th scope="col"></th>${header}</tr></thead><tbody>${rows}</tbody></table></div>
   </div>
   <div class="driving-hours-footer"><span data-driving-hour-inspector>查看色块可显示具体时长</span><span class="driving-hours-legend">较短 ${Array.from({length:6},(_,i)=>`<i class="driving-hour-cell level-${i}"></i>`).join('')} 较长</span></div>
   ${drivingHourNotice(data)}`;
@@ -639,19 +635,6 @@ function mountDrivingHours(){
  card.addEventListener('click',event=>{
   const tab=event.target.closest('[data-driving-period]');
   if(tab){load(tab.dataset.drivingPeriod);return;}
-  const band=event.target.closest('[data-driving-band-choice]');
-  if(band){
-   drivingHourBand=band.dataset.drivingBandChoice;
-   const plot=band.closest('[data-driving-band]');
-   plot.dataset.drivingBand=drivingHourBand;
-   for(const choice of plot.querySelectorAll('[data-driving-band-choice]')){
-    const selected=drivingHourBand===choice.dataset.drivingBandChoice;
-    choice.classList.toggle('active',selected);
-    choice.setAttribute('aria-pressed',String(selected));
-   }
-   body.querySelector('[data-driving-hour-inspector]').textContent='查看色块可显示具体时长';
-   return;
-  }
   inspect(event);
  });
  body.addEventListener('pointerover',inspect);
@@ -1308,6 +1291,7 @@ async function loadView(quiet=false){
  if(state.view!=='overview'&&typeof window.disposeModel3Viewer==='function')window.disposeModel3Viewer();
  if(Journal.has(state.view)){await Journal.load(epoch,quiet);return;}
  if(state.view==='data'){await loadDataView(epoch,quiet);return;}
+ if(state.view==='nav'){await loadNavView(epoch,quiet);return;}
  if(state.view==='assistant'){await loadAssistantView(epoch,quiet);return;}
  if(state.view==='control'){await loadControlView(epoch,quiet);return;}
  if(state.view==='automation'){await loadAutomationView(epoch,quiet);return;}
@@ -1458,11 +1442,11 @@ $('#mobile-logout').addEventListener('click',()=>$('#logout-button').click());
 $('.mobile-dock').addEventListener('click',e=>{if(e.target.closest('a'))$('#mobile-more').open=false;});
 $('#menu-button').addEventListener('click',()=>$('#sidebar').classList.toggle('open'));
 $('#navigation').addEventListener('click',()=>$('#sidebar').classList.remove('open'));
-window.addEventListener('hashchange',()=>{const view=location.hash.slice(1);if(!Object.hasOwn(sections,view))return;if($('#detail-dialog').open)$('#detail-dialog').close();state.view=view;state.page=1;state.q='';$('#mobile-more').open=false;window.scrollTo({top:0,behavior:'instant'});loadView();});
+window.addEventListener('hashchange',()=>{stopFaceCamera();const view=location.hash.slice(1);if(!Object.hasOwn(sections,view))return;if($('#detail-dialog').open)$('#detail-dialog').close();state.view=view;state.page=1;state.q='';$('#mobile-more').open=false;window.scrollTo({top:0,behavior:'instant'});loadView();});
 $('#close-detail').addEventListener('click',()=>$('#detail-dialog').close());
 $('#detail-dialog').addEventListener('close',()=>{
  if($('#detail-dialog').open)return;
- stopDriveReplay();destroyRouteMap('detail-route');state.detailEpoch++;
+ stopFaceCamera();stopDriveReplay();destroyRouteMap('detail-route');state.detailEpoch++;
 });
 $('#detail-dialog').addEventListener('click',e=>{if(e.target===$('#detail-dialog')){const box=e.target.getBoundingClientRect();if(e.clientX<box.left||e.clientX>box.right||e.clientY<box.top||e.clientY>box.bottom)e.target.close();}});
 document.addEventListener('click',e=>{
@@ -2084,7 +2068,8 @@ const ctrlSvgIcons={
  check:'M5 13l4 4L19 7',
  x:'M6 6l12 12 M18 6L6 18',
  alert:'M12 4l9 16H3z M12 10v4 M12 17h.01',
- loader:'M12 3a9 9 0 1 0 9 9'
+ loader:'M12 3a9 9 0 1 0 9 9',
+ faceId:'M4 8V6a2 2 0 0 1 2-2h2 M16 4h2a2 2 0 0 1 2 2v2 M4 16v2a2 2 0 0 0 2 2h2 M16 20h2a2 2 0 0 0 2-2v-2 M9 10v1 M15 10v1 M12 10v3.2h-1 M9.5 16c1.4 1.2 3.6 1.2 5 0'
 };
 const ctrlCmdIcons={
  wake_up:'wake',door_lock:'lock',door_unlock:'unlock',actuate_trunk:'trunk',window_control:'window',
@@ -2414,8 +2399,286 @@ const ctrlCmdIco=(cmd,params={})=>{
  if(cmd==='set_climate_keeper_mode'&&Number(params?.climate_keeper_mode)===3)return ctrlIco('camp');
  return ctrlIco(ctrlCmdIcons[cmd]||'shield');
 };
-function renderControlLocked(title='远程控制中心已锁定',desc='进入专属控制页面、向车辆发送指令或升级授权前，请先验证控制密码。',btn='验证并进入控制室',iconName='control'){
- return `<div class="ctrl-lock-wrap"><section class="ctrl-lock-card" id="control-lock-card"><div class="ctrl-lock-head"><div class="ctrl-lock-icon" aria-hidden="true">${icon(iconName)}</div><div><span class="ctrl-lock-badge">控制安全锁</span><h2>${esc(title)}</h2></div></div><p>${esc(desc)}</p><form id="control-unlock-form" class="ctrl-lock-form"><label for="control-password">控制密码</label><input id="control-password" name="password" type="password" inputmode="numeric" autocomplete="off" placeholder="请输入控制密码" required><p id="control-unlock-error" class="error-text" role="alert"></p><button type="submit" class="button primary" id="control-unlock-btn">${esc(btn)}</button></form></section></div>`;
+const faceUi={tab:'auto',enrollToken:'',profiles:[],enrolledCount:0,running:false,runSeq:0,stream:null,autoStartedView:'',samples:0,statusText:'',statusTone:''};
+let faceApiPromise=null;
+async function loadFaceApi(){
+ if(!faceApiPromise){
+  faceApiPromise=(async()=>{
+   const mod=await import('/vendor/face/face-api.esm.js');
+   const fa=mod.default||mod;
+   await Promise.all([
+    fa.nets.tinyFaceDetector.loadFromUri('/vendor/face/model'),
+    fa.nets.faceLandmark68TinyNet.loadFromUri('/vendor/face/model'),
+    fa.nets.faceRecognitionNet.loadFromUri('/vendor/face/model')
+   ]);
+   if(fa.tf?.ready)await fa.tf.ready();
+   return fa;
+  })().catch(err=>{faceApiPromise=null;throw err;});
+ }
+ return faceApiPromise;
+}
+function stopFaceCamera(){
+ faceUi.runSeq++;
+ faceUi.running=false;
+ if(faceUi.stream){
+  try{faceUi.stream.getTracks().forEach(t=>t.stop());}catch{}
+  faceUi.stream=null;
+ }
+ document.querySelectorAll('#face-video').forEach(v=>{try{v.srcObject=null;}catch{}});
+}
+function updateFaceDom(root,statusText,tone='',stageCls=''){
+ const rootEl=root||document;
+ const st=rootEl.querySelector('#face-status-text');
+ if(st&&statusText!=null){
+  st.textContent=statusText;
+  st.classList.toggle('is-ok',tone==='ok');
+  st.classList.toggle('is-err',tone==='err');
+ }
+ const stage=rootEl.querySelector('#face-stage');
+ if(stage){
+  stage.classList.toggle('is-live',!!faceUi.stream);
+  stage.classList.toggle('is-scanning',stageCls==='scanning');
+  stage.classList.toggle('is-matched',stageCls==='matched');
+  stage.classList.toggle('is-err',stageCls==='err');
+ }
+}
+function drawFaceOverlay(canvas,video,det){
+ if(!canvas||!video||!video.videoWidth)return;
+ if(canvas.width!==video.videoWidth||canvas.height!==video.videoHeight){
+  canvas.width=video.videoWidth;canvas.height=video.videoHeight;
+ }
+ const ctx=canvas.getContext('2d');
+ ctx.clearRect(0,0,canvas.width,canvas.height);
+ if(!det)return;
+ const b=det.detection.box;
+ ctx.strokeStyle='#38bdf8';ctx.lineWidth=2.5;
+ ctx.strokeRect(b.x,b.y,b.width,b.height);
+ const pts=det.landmarks?.positions||[];
+ ctx.fillStyle='#6ee7b7';
+ for(let i=0;i<pts.length;i+=2){
+  ctx.beginPath();ctx.arc(pts[i].x,pts[i].y,1.8,0,Math.PI*2);ctx.fill();
+ }
+}
+async function openFaceStream(root,runId){
+ if(!navigator.mediaDevices?.getUserMedia)throw new Error('当前浏览器或访问协议不支持摄像头，请使用 HTTPS 现代浏览器');
+ const stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:640},height:{ideal:480}},audio:false});
+ if(runId!==faceUi.runSeq){try{stream.getTracks().forEach(t=>t.stop());}catch{}return null;}
+ faceUi.stream=stream;
+ const video=(root||document).querySelector('#face-video');
+ if(!video)return null;
+ video.srcObject=stream;
+ await new Promise(res=>{
+  if(video.readyState>=1)return res();
+  video.onloadedmetadata=()=>res();
+ });
+ await video.play();
+ return video;
+}
+function sleepMs(ms){return new Promise(r=>setTimeout(r,ms));}
+async function startFaceVerify(root,onUnlocked){
+ stopFaceCamera();
+ const runId=faceUi.runSeq;
+ faceUi.running=true;
+ const rootEl=root||document;
+ updateFaceDom(rootEl,'正在请求摄像头并加载人脸模型…','','scanning');
+ try{
+  const [fa,video]=await Promise.all([loadFaceApi(),openFaceStream(rootEl,runId)]);
+  if(!video||runId!==faceUi.runSeq)return;
+  const canvas=rootEl.querySelector('#face-overlay');
+  const opts=new fa.TinyFaceDetectorOptions({inputSize:320,scoreThreshold:0.48});
+  let consecutive=0,fails=0;
+  updateFaceDom(rootEl,'摄像头已开启，请正对取景框保持 1 秒…','','scanning');
+  while(runId===faceUi.runSeq&&faceUi.running){
+   const det=await fa.detectSingleFace(video,opts).withFaceLandmarks(true).withFaceDescriptor();
+   if(runId!==faceUi.runSeq)return;
+   drawFaceOverlay(canvas,video,det);
+   if(!det){
+    consecutive=0;
+    updateFaceDom(rootEl,'未检测到清晰正面人脸，请对准圆框并保持光线充足','','scanning');
+    await sleepMs(260);
+    continue;
+   }
+   if(det.detection.box.width<video.videoWidth*0.16){
+    consecutive=0;
+    updateFaceDom(rootEl,'距离摄像头过远，请稍微靠近镜头','','scanning');
+    await sleepMs(260);
+    continue;
+   }
+   consecutive++;
+   if(consecutive<2){
+    updateFaceDom(rootEl,'已定位人脸，正在核验活体特征…','','scanning');
+    await sleepMs(260);
+    continue;
+   }
+   updateFaceDom(rootEl,'正在比对服务器人脸特征库…','','scanning');
+   try{
+    const res=await api('/api/control/face/verify',{method:'POST',body:JSON.stringify({descriptor:Array.from(det.descriptor)})});
+    if(runId!==faceUi.runSeq)return;
+    stopFaceCamera();
+    state.controlUnlocked=true;
+    updateFaceDom(rootEl,`识别通过：${res.label||'车主'}（相似度 ${res.similarity}%）`,'ok','matched');
+    toast(`人脸识别通过（${res.label||'车主'} · 相似度 ${res.similarity}%）`);
+    await sleepMs(350);
+    if(onUnlocked)await onUnlocked(res);
+    return;
+   }catch(err){
+    consecutive=0;fails++;
+    updateFaceDom(rootEl,`${err.message||'人脸未匹配'}（第 ${fails}/6 次）`,'err','err');
+    if(fails>=6){
+     stopFaceCamera();
+     updateFaceDom(rootEl,'多次未匹配，已暂停识别。请调整光线或点击重试','err','err');
+     return;
+    }
+    await sleepMs(1100);
+   }
+  }
+ }catch(err){
+  stopFaceCamera();
+  const msg=err?.name==='NotAllowedError'?'摄像头权限被拒绝，请在浏览器地址栏允许访问相机后重试':(err?.message||'无法启动摄像头进行人脸识别');
+  updateFaceDom(rootEl,msg,'err','err');
+ }
+}
+async function startFaceEnroll(root,onEnrolled){
+ stopFaceCamera();
+ const runId=faceUi.runSeq;
+ faceUi.running=true;
+ const rootEl=root||document;
+ const label=(rootEl.querySelector('#face-enroll-label')?.value||'车主本人').trim()||'车主本人';
+ const setSamplesUi=n=>{
+  rootEl.querySelectorAll('[data-face-sample]').forEach((el,idx)=>{
+   el.classList.toggle('is-done',idx<n);
+   el.classList.toggle('is-active',idx===n);
+  });
+ };
+ setSamplesUi(0);
+ updateFaceDom(rootEl,'正在启动摄像头并加载录入模型…','','scanning');
+ try{
+  const [fa,video]=await Promise.all([loadFaceApi(),openFaceStream(rootEl,runId)]);
+  if(!video||runId!==faceUi.runSeq)return;
+  const canvas=rootEl.querySelector('#face-overlay');
+  const opts=new fa.TinyFaceDetectorOptions({inputSize:320,scoreThreshold:0.52});
+  const descriptors=[];
+  while(runId===faceUi.runSeq&&faceUi.running&&descriptors.length<3){
+   const det=await fa.detectSingleFace(video,opts).withFaceLandmarks(true).withFaceDescriptor();
+   if(runId!==faceUi.runSeq)return;
+   drawFaceOverlay(canvas,video,det);
+   if(!det||det.detection.box.width<video.videoWidth*0.18){
+    updateFaceDom(rootEl,!det?'请将面部正对圆框中央':'请再靠近摄像头一点点','','scanning');
+    await sleepMs(260);
+    continue;
+   }
+   const vec=Array.from(det.descriptor);
+   if(descriptors.length>0){
+    const prev=descriptors[descriptors.length-1];
+    let diff=0;for(let i=0;i<vec.length;i++)diff+=Math.abs(vec[i]-prev[i]);
+    if(diff<0.0005){await sleepMs(220);continue;}
+   }
+   descriptors.push(vec);
+   setSamplesUi(descriptors.length);
+   updateFaceDom(rootEl,`正在采集人脸特征（${descriptors.length}/3）…请保持微动正视`,'','scanning');
+   await sleepMs(520);
+  }
+  if(runId!==faceUi.runSeq||descriptors.length<3)return;
+  updateFaceDom(rootEl,'采集完成，正在加密保存至控制安全库…','','scanning');
+  const res=await api('/api/control/face/enroll',{method:'POST',body:JSON.stringify({enroll_token:faceUi.enrollToken,label,descriptors})});
+  if(runId!==faceUi.runSeq)return;
+  stopFaceCamera();
+  faceUi.enrollToken='';faceUi.tab='verify';
+  faceUi.enrolledCount=res.enrolled_count||1;faceUi.profiles=res.profiles||[];
+  state.controlUnlocked=true;
+  updateFaceDom(rootEl,'人脸录入成功，已自动解锁控制中心！','ok','matched');
+  toast(`人脸「${label}」录入成功，已自动解锁`);
+  await sleepMs(380);
+  if(onEnrolled)await onEnrolled(res);
+ }catch(err){
+  stopFaceCamera();
+  updateFaceDom(rootEl,err?.name==='NotAllowedError'?'摄像头权限被拒绝，请允许相机访问后再试':(err?.message||'人脸录入失败'),'err','err');
+ }
+}
+function renderFaceManageBlock(profiles=[]){
+ const listHtml=profiles.length?`<div class="face-profile-list">${profiles.map(p=>`<div class="face-profile-row"><div class="face-profile-meta"><strong>${esc(p.label||'车主本人')}</strong><small>${fmt(p.sample_count||3,0)} 组特征 · 录入于 ${esc(when(p.created_at,true))}${p.last_used_at?' · 最近验证 '+esc(when(p.last_used_at,true)):''}</small></div><button type="button" class="button small-button" data-face-del="${p.id}">删除</button></div>`).join('')}</div>`:'<p class="small muted">当前暂无已录入人脸</p>';
+ return `${listHtml}
+  <div class="ctrl-field"><label for="face-enroll-label">新录入人脸名称</label><input id="face-enroll-label" type="text" maxlength="24" value="车主本人" placeholder="例如：车主本人 / 家人"></div>
+  <div class="face-stage" id="face-stage"><video id="face-video" autoplay muted playsinline></video><canvas id="face-overlay"></canvas><div class="face-ring"></div><div class="face-stage-idle">${ctrlIco('faceId','is-lg')}<span>点击下方按钮开启摄像头采集人脸</span></div></div>
+  <div class="face-sample-pills"><span class="task-step-pill" data-face-sample="1">样本 1/3</span><span class="task-step-pill" data-face-sample="2">样本 2/3</span><span class="task-step-pill" data-face-sample="3">样本 3/3</span></div>
+  <div class="face-status-pill" id="face-status-text">密码验证已通过，可开始录入本人人脸</div>
+  <div class="face-actions"><button type="button" class="button primary" id="face-enroll-start">${ctrlIco('faceId','is-sm')} 开启摄像头录入人脸</button>${profiles.length?`<button type="button" class="button small-button" id="face-tab-verify">返回人脸解锁</button>`:''}</div>`;
+}
+function renderControlLocked(title='远程控制中心已锁定',desc='进入专属控制页面、向车辆发送指令或升级授权前，请先完成人脸识别验证。',btn='开始人脸识别解锁',iconName='control'){
+ const d=state.view==='automation'?state.autoData:state.controlData;
+ const count=Number(d?.face_enrolled_count ?? faceUi.enrolledCount ?? 0);
+ const profiles=d?.face_profiles ?? faceUi.profiles ?? [];
+ faceUi.enrolledCount=count;faceUi.profiles=profiles;
+ const mode=faceUi.enrollToken?'enroll_cam':(faceUi.tab==='manage'?'enroll_auth':(count>0?'verify':'enroll_auth'));
+ let inner='';
+ if(mode==='verify'){
+  inner=`<div class="face-stage" id="face-stage"><video id="face-video" autoplay muted playsinline></video><canvas id="face-overlay"></canvas><div class="face-ring"></div><div class="face-stage-idle">${ctrlIco('faceId','is-lg')}<span>前置摄像头将自动启动进行人脸核验</span></div></div>
+   <div class="face-status-pill" id="face-status-text">点击「${esc(btn)}」并对准镜头完成识别</div>
+   <div class="face-actions"><button type="button" class="button primary" id="face-verify-start">${ctrlIco('faceId','is-sm')} ${esc(btn)}</button><button type="button" class="button small-button" id="face-tab-manage">${ctrlIco('key','is-sm')} 密码录入 / 管理人脸</button></div>`;
+ }else if(mode==='enroll_cam'){
+  inner=renderFaceManageBlock(profiles);
+ }else{
+  inner=`<form id="face-enroll-auth-form" class="ctrl-lock-form">
+   <p class="small muted">${count===0?'系统尚未录入授权人脸。请先输入控制密码验证身份，再通过摄像头录入本人人脸。':'输入控制密码验证通过后，可新增人脸或删除已有授权人脸。'}</p>
+   <label for="control-password">控制密码</label>
+   <input id="control-password" name="password" type="password" inputmode="numeric" autocomplete="off" placeholder="请输入控制密码以授权录入人脸" required>
+   <p id="control-unlock-error" class="error-text" role="alert"></p>
+   <div class="face-actions"><button type="submit" class="button primary" id="control-unlock-btn">${ctrlIco('key','is-sm')} 验证密码并录入人脸</button>${count>0?`<button type="button" class="button small-button" id="face-tab-verify">返回人脸解锁</button>`:''}</div>
+  </form>`;
+ }
+ return `<div class="ctrl-lock-wrap"><section class="ctrl-lock-card face-gate-card" id="control-lock-card"><div class="face-head-meta"><div class="ctrl-lock-head"><div class="ctrl-lock-icon" aria-hidden="true">${icon(iconName)}</div><div><span class="ctrl-lock-badge">人脸识别安全锁</span><h2>${esc(title)}</h2></div></div><span class="ctrl-pill ${count>0?'is-ok':'is-warn'}">${count>0?`已录入 ${count} 组人脸`:'未录入人脸'}</span></div><p>${esc(desc)}</p>${inner}</section></div>`;
+}
+async function openFaceManageModal(){
+ stopFaceCamera();
+ const dlg=$('#detail-dialog'),eb=$('#detail-eyebrow'),ttl=$('#detail-title'),body=$('#detail-body');
+ if(!dlg)return;
+ let fs={enrolled_count:0,profiles:[]};
+ try{fs=await api('/api/control/face/status');}catch{}
+ faceUi.enrolledCount=fs.enrolled_count||0;faceUi.profiles=fs.profiles||[];
+ eb.textContent='FACE SECURITY MANAGEMENT';ttl.textContent='人脸安全管理';
+ const renderModal=()=>{
+  if(faceUi.enrollToken){
+   body.innerHTML=`<div class="ctrl-confirm-box">${renderFaceManageBlock(faceUi.profiles)}</div>`;
+   const vBtn=body.querySelector('#face-tab-verify');if(vBtn)vBtn.hidden=true;
+  }else{
+   body.innerHTML=`<form id="face-modal-auth-form" class="ctrl-lock-form"><p class="small muted">当前已录入 ${faceUi.enrolledCount} 组人脸。修改或新增人脸需先验证控制密码。</p><label for="face-modal-pwd">控制密码</label><input id="face-modal-pwd" type="password" inputmode="numeric" autocomplete="off" placeholder="请输入控制密码" required><p id="face-modal-err" class="error-text" role="alert"></p><div class="ctrl-confirm-actions"><button type="button" class="button small-button" id="face-modal-close">关闭</button><button type="submit" class="button primary">验证密码并管理</button></div></form>`;
+  }
+ };
+ renderModal();
+ dlg.showModal();
+ body.onclick=async e=>{
+  if(e.target.closest('#face-modal-close')){dlg.close();return;}
+  if(e.target.closest('#face-enroll-start')){
+   await startFaceEnroll(body,async ()=>{dlg.close();if(state.view==='automation')await loadAutomationView(state.epoch,true);else await loadControlView(state.epoch,true);});
+   return;
+  }
+  const delBtn=e.target.closest('[data-face-del]');
+  if(delBtn){
+   const id=Number(delBtn.dataset.faceDel);
+   try{
+    const res=await api('/api/control/face/delete',{method:'POST',body:JSON.stringify({id,enroll_token:faceUi.enrollToken})});
+    faceUi.enrolledCount=res.enrolled_count||0;faceUi.profiles=res.profiles||[];
+    toast('已删除该人脸档案');
+    if(faceUi.enrolledCount===0){
+     state.controlUnlocked=false;dlg.close();
+     if(state.view==='automation')await loadAutomationView(state.epoch,true);else await loadControlView(state.epoch,true);
+    }else renderModal();
+   }catch(err){toast(err.message||'删除失败');}
+  }
+ };
+ body.onsubmit=async e=>{
+  if(e.target.id!=='face-modal-auth-form')return;
+  e.preventDefault();
+  const pwd=body.querySelector('#face-modal-pwd')?.value||'',err=body.querySelector('#face-modal-err');
+  if(err)err.textContent='';
+  try{
+   const res=await api('/api/control/face/enroll-auth',{method:'POST',body:JSON.stringify({password:pwd})});
+   faceUi.enrollToken=res.enroll_token||'';
+   const st=await api('/api/control/face/status');
+   faceUi.enrolledCount=st.enrolled_count||0;faceUi.profiles=st.profiles||[];
+   renderModal();
+  }catch(ex){if(err)err.textContent=ex.message||'控制密码不正确';}
+ };
 }
 function hhmmMinutes(val,fallback){
  const [h,m]=String(val||'').split(':').map(Number);
@@ -2650,10 +2913,10 @@ function renderControlView(){
       <button type="button" class="button small-button" data-ctrl-cmd="wake_up" data-ctrl-params="{}" ${busy?'disabled':''}>${ctrlIco('wake','is-sm')} 唤醒车辆</button>
       <button type="button" class="button small-button" id="ctrl-sync-now" ${busy?'disabled':''}>${ctrlIco('bolt','is-sm')} 拉取车况</button>
       <button type="button" class="button small-button" id="ctrl-refresh" ${busy?'disabled':''}>${ctrlIco('refresh','is-sm')} 刷新面板</button>
+      <button type="button" class="button small-button" id="ctrl-face-manage">${ctrlIco('faceId','is-sm')} 人脸管理</button>
       <button type="button" class="button small-button" id="ctrl-lock-now">${ctrlIco('lock','is-sm')} 立即锁定</button>
      </div>
     </div>
-    ${busyBanner}
     ${sleepBanner}
     <div class="ctrl-tile-grid">
      ${[[locked?'door_unlock':'door_lock',{},locked?'is-ok':'is-danger',locked?'lock':'unlock',locked?'已锁车':'未锁车',locked?'解锁车门':'锁车门','一键切换全车门锁',locked?'确认要远程解锁车门吗？':''],
@@ -2673,20 +2936,6 @@ function renderControlView(){
    </section>
   </div>
   ${oauthNeeded?`<section class="panel ctrl-oauth-card"><div class="ctrl-oauth-copy"><strong>当前官方令牌尚无控车权限（需要补充授权一次）</strong><p>您当前授权仅含只读数据权限，请先点击「前往 Tesla 授权控车」在官网确认授权，再回到此处点「我已授权，同步令牌」。</p></div><div class="ctrl-oauth-actions"><button type="button" class="button primary" id="ctrl-oauth-start">前往 Tesla 授权控车</button><button type="button" class="button small-button" id="ctrl-oauth-exchange" ${state.controlOAuthState?'':'hidden'}>我已授权，同步令牌</button></div></section>`:''}
-  ${last?(()=>{
-   const cls=!last.ok?'is-err':(last.verifiedStatus==='confirmed'||last.verifiedStatus==='gateway'?'is-ok':'is-warn');
-   const badgeCls=last.verifiedStatus==='confirmed'?'':(last.verifiedStatus==='gateway'?'is-info':'is-pending');
-   const badgeIco=last.verifiedStatus==='confirmed'?'check':(last.verifiedStatus==='gateway'?'bolt':'clock');
-   const statusCopy=!last.ok?'执行未成功':(last.verifiedStatus==='confirmed'?'已执行并回传确认':(last.verifiedStatus==='gateway'?'网关已送达':'指令已下发 · 待回传核对'));
-   const canReverify=last.ok&&last.verifiedStatus!=='confirmed'&&last.verifiedStatus!=='gateway';
-   return `<div class="ctrl-result ${cls} ${last.justFinished?'task-flash':''}">
-    <div class="ctrl-result-head">
-     <span class="ctrl-result-main">${ctrlIco(last.ok?(last.verifiedStatus==='confirmed'||last.verifiedStatus==='gateway'?'check':'alert'):'x')} ${ctrlCmdIco(last.command,last.params||{})} <strong>${esc(ctrlCmdNames[last.command]||last.command)}</strong> · ${statusCopy}（${esc(String(last.status))}${last.autoWoke?' · 已自动唤醒':''}${last.reason?' · '+esc(last.reason):''}）${last.verifiedText?`<span class="ctrl-verify-badge ${badgeCls}">${ctrlIco(badgeIco,'is-sm')} ${esc(last.verifiedText)}</span>`:''}</span>
-     <small>${esc(last.at)}${canReverify?` · <button type="button" class="button small-button" id="ctrl-reverify-btn" ${busy?'disabled':''}>${ctrlIco('refresh','is-sm')} 主动拉取回传</button>`:''}</small>
-    </div>
-    ${last.ok&&last.actualText?`<div class="ctrl-return-box"><div class="ctrl-return-grid"><div class="ctrl-return-item"><small>期望执行目标</small><strong>${esc(last.expectedText||'—')}</strong></div><div class="ctrl-return-item"><small>车端实际回传</small><strong>${esc(last.actualText)}</strong></div><div class="ctrl-return-item"><small>回传渠道与时间</small><strong>${esc(last.sourceLabel||'—')}${last.returnedAt?' · '+esc(when(last.returnedAt,true)):''}</strong></div></div></div>`:''}
-   </div>`;
-  })():''}
   <div class="ctrl-tabs" role="tablist">${tabsHtml}</div>
   ${body}
   <section class="panel ctrl-history"><div class="panel-head"><div class="ctrl-card-title"><span class="ctrl-card-badge">${ctrlIco('clock')}</span><div><h3>指令审计日志</h3><p>保留最近 20 条远程控制记录</p></div></div></div><div class="table-wrap"><table><thead><tr><th>时间</th><th>指令</th><th>参数</th><th>结果</th><th>回执说明</th></tr></thead><tbody>${histRows||'<tr><td colspan="5" class="muted">暂无控制指令记录</td></tr>'}</tbody></table></div></section>
@@ -2701,6 +2950,10 @@ async function loadControlView(epoch,quiet=false){
   state.controlData=data;state.controlUnlocked=!!data.unlocked;
   $('#view').innerHTML=renderControlView();
   notify('');$('#refresh-status').textContent='检查于 '+when(new Date());
+  if(!data.unlocked&&(data.face_enrolled_count||0)>0&&!faceUi.enrollToken&&faceUi.tab!=='manage'&&faceUi.autoStartedView!=='control:'+epoch){
+   faceUi.autoStartedView='control:'+epoch;
+   startFaceVerify($('#view'),()=>loadControlView(state.epoch,false));
+  }
  }catch(e){if(epoch===state.epoch){notify(e.message,true);$('#refresh-status').textContent='更新失败';}}
  finally{if(epoch===state.epoch)$('#refresh-button').disabled=false;}
 }
@@ -2719,55 +2972,132 @@ function confirmControlAction(message){
   dlg.showModal();
  });
 }
-async function sendVehicleControl(command,params={},confirmText=''){
- if(confirmText){
-  const ok=await confirmControlAction(confirmText);
-  if(!ok)return;
+function formatControlConfirmCopy(command,params,spec,customConfirm=''){
+ const name=ctrlCmdNames[command]||command;
+ if(customConfirm)return customConfirm;
+ return `确认向「${carTitle(currentCar())}」发送「${name}」（${spec.expectedText}）指令吗？`;
+}
+function renderControlExecutionModal(modalState){
+ const {command,params,spec,phase,busy,feed,result}=modalState;
+ const name=ctrlCmdNames[command]||command;
+ const feedHtml=feed.length?`<div class="ctrl-modal-feed">${feed.map(it=>`<div class="ctrl-modal-feed-item"><span>${esc(it.text)}</span><time>${esc(it.ts)}</time></div>`).join('')}</div>`:'';
+ if(phase==='running'){
+  return `<div class="ctrl-modal-shell">
+   <div class="ctrl-modal-cmd"><span class="ctrl-modal-cmd-ico">${ctrlCmdIco(command,params)}</span><div class="ctrl-modal-cmd-meta"><strong>${esc(name)}</strong><small>目标：${esc(spec.expectedText)}</small></div></div>
+   ${renderTaskBanner(busy)}
+   ${feedHtml}
+   <div class="ctrl-confirm-actions"><button type="button" class="button small-button" id="ctrl-modal-close">后台继续</button></div>
+  </div>`;
  }
- const spec=controlExpectSpec(command,params);
- const st=state.controlData?.state?.state||'unknown',waking=st!=='online'&&command!=='wake_up',startedAt=Date.now();
+ const cls=!result.ok?'is-err':(result.verifiedStatus==='confirmed'||result.verifiedStatus==='gateway'?'is-ok':'is-warn');
+ const badgeCls=result.verifiedStatus==='confirmed'?'':(result.verifiedStatus==='gateway'?'is-info':'is-pending');
+ const badgeIco=result.verifiedStatus==='confirmed'?'check':(result.verifiedStatus==='gateway'?'bolt':'clock');
+ const statusCopy=!result.ok?'执行未成功':(result.verifiedStatus==='confirmed'?'已执行并回传确认':(result.verifiedStatus==='gateway'?'网关已送达':'指令已下发 · 待回传核对'));
+ const canReverify=result.ok&&result.verifiedStatus!=='confirmed'&&result.verifiedStatus!=='gateway';
+ return `<div class="ctrl-modal-shell">
+  <div class="ctrl-result ${cls} task-flash">
+   <div class="ctrl-result-head">
+    <span class="ctrl-result-main">${ctrlIco(result.ok?(result.verifiedStatus==='confirmed'||result.verifiedStatus==='gateway'?'check':'alert'):'x')} ${ctrlCmdIco(command,params)} <strong>${esc(name)}</strong> · ${statusCopy}（${esc(String(result.status))}${result.autoWoke?' · 已自动唤醒':''}${result.reason?' · '+esc(result.reason):''}）${result.verifiedText?`<span class="ctrl-verify-badge ${badgeCls}">${ctrlIco(badgeIco,'is-sm')} ${esc(result.verifiedText)}</span>`:''}</span>
+    <small>${esc(result.at)}</small>
+   </div>
+   ${result.ok&&result.actualText?`<div class="ctrl-return-box"><div class="ctrl-return-grid"><div class="ctrl-return-item"><small>期望执行目标</small><strong>${esc(result.expectedText||'—')}</strong></div><div class="ctrl-return-item"><small>车端实际回传</small><strong>${esc(result.actualText)}</strong></div><div class="ctrl-return-item"><small>回传渠道与时间</small><strong>${esc(result.sourceLabel||'—')}${result.returnedAt?' · '+esc(when(result.returnedAt,true)):''}</strong></div></div></div>`:''}
+  </div>
+  ${feedHtml}
+  <div class="ctrl-confirm-actions">${canReverify?`<button type="button" class="button small-button" id="ctrl-modal-reverify">${ctrlIco('refresh','is-sm')} 主动拉取回传</button>`:''}<button type="button" class="button primary" id="ctrl-modal-close">完成关闭</button></div>
+ </div>`;
+}
+async function sendVehicleControl(command,params={},confirmText=''){
+ const dlg=$('#detail-dialog'),eb=$('#detail-eyebrow'),ttl=$('#detail-title'),body=$('#detail-body');
+ const spec=controlExpectSpec(command,params),cmdName=ctrlCmdNames[command]||command;
+ const st=state.controlData?.state?.state||'unknown',waking=st!=='online'&&command!=='wake_up';
+ const msg=formatControlConfirmCopy(command,params,spec,confirmText);
+ let confirmed=false;
+ if(!dlg){
+  confirmed=window.confirm(msg);
+ }else{
+  stopFaceCamera();
+  eb.textContent='VEHICLE CONTROL CONFIRMATION';ttl.textContent=`确认执行「${cmdName}」`;
+  body.innerHTML=`<div class="ctrl-modal-shell">
+   <div class="ctrl-modal-cmd"><span class="ctrl-modal-cmd-ico">${ctrlCmdIco(command,params)}</span><div class="ctrl-modal-cmd-meta"><strong>${esc(cmdName)}</strong><small>目标：${esc(spec.expectedText)}</small></div></div>
+   <p style="margin:0;color:#cbd5e1;font-size:13.5px;line-height:1.55">${esc(msg)}${waking?'<br><span class="small muted">提示：车辆当前未在线，确认后将先自动唤醒再执行。</span>':''}</p>
+   <div class="ctrl-confirm-actions"><button type="button" class="button small-button" id="ctrl-cfm-no">取消</button><button type="button" class="button primary" id="ctrl-cfm-yes">确认执行</button></div>
+  </div>`;
+  confirmed=await new Promise(resolve=>{
+   let doneFlag=false;
+   const finish=ans=>{if(doneFlag)return;doneFlag=true;cleanup();if(!ans)dlg.close();resolve(ans);};
+   const onYes=()=>finish(true),onNo=()=>finish(false),onClose=()=>finish(false);
+   function cleanup(){body.querySelector('#ctrl-cfm-yes')?.removeEventListener('click',onYes);body.querySelector('#ctrl-cfm-no')?.removeEventListener('click',onNo);dlg.removeEventListener('close',onClose);}
+   body.querySelector('#ctrl-cfm-yes').addEventListener('click',onYes);
+   body.querySelector('#ctrl-cfm-no').addEventListener('click',onNo);
+   dlg.addEventListener('close',onClose);
+   dlg.showModal();
+  });
+ }
+ if(!confirmed)return;
+
+ const startedAt=Date.now();
  const step3=spec.mode==='oneshot'?'刷新车辆当前状态':(spec.mode==='sync'?'同步车端最新状态':'等待车端回传状态');
  const steps=command==='wake_up'?['发送唤醒请求','等待车辆上线','等待车端回传状态']:['检查并唤醒车辆','下发控制指令',step3];
- const rerender=()=>{if(state.view==='control'&&state.controlUnlocked)$('#view').innerHTML=renderControlView();};
  state.controlBusy={
   key:command+':'+JSON.stringify(params||{}),
-  command,label:ctrlCmdNames[command]||command,waking,startedAt,
+  command,label:cmdName,waking,startedAt,
   stage:waking?0:1,
-  title:(waking?'自动唤醒并执行：':'正在执行指令：')+(ctrlCmdNames[command]||command),
+  title:(waking?'自动唤醒并执行：':'正在执行指令：')+cmdName,
   subtext:waking?'车辆当前处于休眠/离线状态，正在发送唤醒脉冲…':'正在通过官方签名网关下发控制指令…',
   steps
  };
+ const modalState={command,params,spec,phase:'running',busy:state.controlBusy,feed:[],result:null};
+ const nowTimeStr=()=>new Date().toTimeString().slice(0,8);
+ let modalClosed=false;
+ const onModalClose=()=>{modalClosed=true;};
+ if(dlg){
+  dlg.addEventListener('close',onModalClose,{once:true});
+  eb.textContent='EXECUTION & RETURN STATUS';ttl.textContent=`正在执行「${cmdName}」`;
+ }
+ const pushFeed=text=>{modalState.feed.push({text,ts:nowTimeStr()});};
+ const paintModal=()=>{
+  if(!dlg||modalClosed||!dlg.open)return;
+  body.innerHTML=renderControlExecutionModal(modalState);
+  const closeBtn=body.querySelector('#ctrl-modal-close');
+  if(closeBtn)closeBtn.onclick=()=>{modalClosed=true;dlg.close();};
+ };
+ pushFeed(waking?'检测到车辆非在线状态，开始自动唤醒…':`开始向车辆网关发送「${cmdName}」…`);
  startTaskTimer(startedAt);
- rerender();
+ if(state.view==='control'&&state.controlUnlocked)$('#view').innerHTML=renderControlView();
+ paintModal();
+
  const phaseTimer=waking?setTimeout(()=>{
   if(state.controlBusy&&state.controlBusy.startedAt===startedAt&&state.controlBusy.stage===0){
    state.controlBusy.stage=1;
-   state.controlBusy.title='正在下发指令：'+(ctrlCmdNames[command]||command);
+   state.controlBusy.title='正在下发指令：'+cmdName;
    state.controlBusy.subtext='车辆已唤醒，正在向车端网关下发指令…';
-   rerender();
+   pushFeed('车辆唤醒成功，正在下发控制指令…');
+   paintModal();
   }
  },4500):null;
+
  let cmdOk=false,cmdStatus=0,cmdReason='',autoWoke=false,sentAtMs=Date.now();
  try{
   const data=await api('/api/control/command',{method:'POST',body:JSON.stringify({car:state.car,command,params})});
   cmdOk=!!data.ok;cmdStatus=data.status||200;cmdReason=data.reason||data.message||'';autoWoke=!!data.auto_woke;
   if(data.sent_at){const parsed=Date.parse(data.sent_at);if(Number.isFinite(parsed))sentAtMs=parsed;}
+  pushFeed(cmdOk?`网关已接收指令（HTTP ${cmdStatus}${autoWoke?' · 已自动唤醒':''}）`:`指令未成功（HTTP ${cmdStatus}${cmdReason?' · '+cmdReason:''}）`);
   if(cmdOk&&state.controlBusy){
    state.controlBusy.stage=2;
    state.controlBusy.title=spec.mode==='oneshot'?'网关已回执，正在刷新车况…':'指令已发往车辆，正在等待车端回传状态…';
    state.controlBusy.subtext=spec.mode==='sync'?'等待车端生效并主动拉取最新 vehicle_data 回传…':'正在监听车辆实时遥测回传（期望：'+spec.expectedText+'）…';
-   rerender();
+   paintModal();
   }
  }catch(e){
-  if(String(e.message||'').includes('控制密码')){state.controlUnlocked=false;state.controlData={unlocked:false};}
+  if(/控制密码|人脸识别/i.test(String(e.message||''))){state.controlUnlocked=false;state.controlData={unlocked:false};}
   cmdOk=false;cmdStatus=0;cmdReason=e.message||'控制指令发送失败';
+  pushFeed(`请求异常：${cmdReason}`);
  }finally{
   if(phaseTimer)clearTimeout(phaseTimer);
  }
 
- const sleepMs=ms=>new Promise(r=>setTimeout(r,ms));
  let verifyRes={status:'failed',verifiedOk:false,verifiedText:'',expectedText:spec.expectedText,actualText:'',sourceLabel:'',returnedAt:null,fresh:false};
- if(cmdOk&&state.view==='control'&&state.controlUnlocked){
+ if(cmdOk&&state.controlUnlocked){
   const pullStatus=async()=>{
    const refreshed=await api('/api/control/status?'+new URLSearchParams({car:String(state.car)}));
    state.controlData=refreshed;state.controlUnlocked=!!refreshed.unlocked;
@@ -2781,33 +3111,46 @@ async function sendVehicleControl(command,params={},confirmText=''){
    if(spec.mode==='oneshot'){
     await sleepMs(1400);
     verifyRes=await pullStatus();
+    pushFeed(`已刷新车辆状态（${verifyRes.actualText||'在线'}）`);
    }else if(spec.mode==='sync'){
     await sleepMs(2200);
-    if(state.controlBusy){state.controlBusy.subtext='正在向 Tesla API 主动拉取车端回传状态…';rerender();}
+    if(state.controlBusy){state.controlBusy.subtext='正在向 Tesla API 主动拉取车端回传状态…';}
+    pushFeed('正在主动调用 Tesla API 拉取最新车端状态…');
+    paintModal();
     verifyRes=await syncLive();
     if(verifyRes.status!=='confirmed'){
      await sleepMs(2500);
      verifyRes=await syncLive();
     }
+    pushFeed(`${verifyRes.verifiedText}：${verifyRes.actualText||'—'}`);
    }else{
     let syncedOnce=false;
     for(let i=1;i<=6;i++){
      await sleepMs(i===1?1800:2000);
      verifyRes=await pullStatus();
-     if(verifyRes.status==='confirmed')break;
+     if(verifyRes.status==='confirmed'){
+      pushFeed(`第 ${i} 次轮询已确认回传：${verifyRes.actualText}（${verifyRes.sourceLabel}）`);
+      break;
+     }
      if(i===3&&!syncedOnce){
       syncedOnce=true;
-      if(state.controlBusy){state.controlBusy.subtext=`遥测暂未推回变化（当前：${verifyRes.actualText||'未知'}），正在主动拉取车端回传…`;rerender();}
+      if(state.controlBusy)state.controlBusy.subtext=`遥测暂未推回变化（当前：${verifyRes.actualText||'未知'}），正在主动拉取车端回传…`;
+      pushFeed('遥测暂未推回变更，触发主动拉取车端状态…');
+      paintModal();
       verifyRes=await syncLive();
-      if(verifyRes.status==='confirmed')break;
-     }else if(state.controlBusy){
-      state.controlBusy.subtext=`正在等待车端遥测回传（第 ${i}/6 次 · 当前回传：${verifyRes.actualText||'未知'}）`;
-      rerender();
+      if(verifyRes.status==='confirmed'){
+       pushFeed(`主动拉取已确认回传：${verifyRes.actualText}`);
+       break;
+      }
+     }else{
+      if(state.controlBusy)state.controlBusy.subtext=`正在等待车端遥测回传（第 ${i}/6 次 · 当前回传：${verifyRes.actualText||'未知'}）`;
+      pushFeed(`第 ${i}/6 次核对：当前读数「${verifyRes.actualText||'未知'}」`);
+      paintModal();
      }
     }
    }
   }catch{}
- }else if(state.view==='control'&&state.controlUnlocked){
+ }else if(state.controlUnlocked){
   try{
    const refreshed=await api('/api/control/status?'+new URLSearchParams({car:String(state.car)}));
    state.controlData=refreshed;state.controlUnlocked=!!refreshed.unlocked;
@@ -2816,19 +3159,180 @@ async function sendVehicleControl(command,params={},confirmText=''){
 
  stopTaskTimer();
  state.controlBusy=null;
- const cmdName=ctrlCmdNames[command]||command;
- state.controlLastResult={
+ const finalResult={
   command,params,ok:cmdOk,status:cmdStatus,autoWoke,reason:cmdReason,sentAtMs,
   verifiedStatus:verifyRes.status,verifiedOk:verifyRes.verifiedOk,verifiedText:verifyRes.verifiedText,
   expectedText:verifyRes.expectedText,actualText:verifyRes.actualText,
   sourceLabel:verifyRes.sourceLabel,returnedAt:verifyRes.returnedAt,
-  justFinished:true,at:when(new Date(),true)
+  at:when(new Date(),true)
  };
+ state.controlLastResult=finalResult;
+ modalState.phase='done';modalState.result=finalResult;
+ if(dlg&&!modalClosed&&dlg.open){
+  ttl.textContent=cmdOk?(verifyRes.status==='confirmed'?`「${cmdName}」已确认执行到位`:`「${cmdName}」执行回传结果`):`「${cmdName}」执行未成功`;
+  paintModal();
+  const revBtn=body.querySelector('#ctrl-modal-reverify');
+  if(revBtn){
+   revBtn.onclick=()=>withBtnBusy(revBtn,`${ctrlIco('loader','is-sm ctrl-spin')} 核对中…`,async()=>{
+    try{
+     await api('/api/control/sync',{method:'POST',body:JSON.stringify({car:state.car})});
+     const refreshed=await api('/api/control/status?'+new URLSearchParams({car:String(state.car)}));
+     state.controlData=refreshed;state.controlUnlocked=!!refreshed.unlocked;
+     const v=verifyControlOutcome(command,params,refreshed,sentAtMs);
+     Object.assign(finalResult,{verifiedStatus:v.status,verifiedOk:v.verifiedOk,verifiedText:v.verifiedText,expectedText:v.expectedText,actualText:v.actualText,sourceLabel:v.sourceLabel,returnedAt:v.returnedAt,at:when(new Date(),true)});
+     pushFeed(`重新拉取回传：${v.verifiedText}（${v.actualText}）`);
+     if(v.status==='confirmed')ttl.textContent=`「${cmdName}」已确认执行到位`;
+     paintModal();
+     if(state.view==='control'&&state.controlUnlocked)$('#view').innerHTML=renderControlView();
+    }catch(err){toast(err.message||'核对回传失败');}
+   });
+  }
+ }
  if(!cmdOk)toast(`${cmdName} 失败：${cmdReason}`);
  else if(verifyRes.status==='confirmed')toast(`${cmdName} 已确认执行到位（${verifyRes.actualText}）`);
  else if(verifyRes.status==='gateway')toast(`${cmdName} 已发送并收到网关回执`);
  else toast(`${cmdName} 已发送，暂未收到匹配的车端回传`);
  if(state.view==='control')$('#view').innerHTML=renderControlView();
+}
+function renderNavView(){
+ const d=state.navData||{},favsAll=d.favorites||[],hist=d.history||[],carC=d.car_coords||{};
+ const favs=state.navFilterFav?favsAll.filter(x=>x.is_favorite):favsAll;
+ const distText=m=>{if(m==null||!Number.isFinite(Number(m)))return '';const n=Number(m);return n>=1000?`${(n/1000).toFixed(1)} km`:`${Math.round(n)} m`;};
+ const candsHtml=(state.navCandidates||[]).map((c,idx)=>`<div class="nav-item"><div class="nav-item-top"><div class="nav-item-info"><span class="nav-item-title">${ctrlIco('nav','is-sm')} ${esc(c.name)} ${c.distance_m!=null?`<span class="ctrl-pill">${esc(distText(c.distance_m))}</span>`:''}</span><span class="nav-item-addr">${esc(c.formatted_address||c.address||'')} · ${Number(c.lat).toFixed(5)}, ${Number(c.lon).toFixed(5)}</span></div><div class="nav-item-actions"><button type="button" class="button primary small-button" data-nav-cand-send="${idx}">${ctrlIco('nav','is-sm')} 发送导航</button><button type="button" class="button small-button" data-nav-cand-save="${idx}">☆ 收藏</button></div></div></div>`).join('');
+ const favsHtml=favs.map(f=>{
+  const isEd=Number(state.navEditingId)===Number(f.id);
+  const coordTxt=f.lat!=null&&f.lon!=null?`${Number(f.lat).toFixed(5)}, ${Number(f.lon).toFixed(5)}`:'按地址文本发送';
+  return `<div class="nav-item ${f.is_favorite?'is-fav':''}">
+   <div class="nav-item-top">
+    <div class="nav-item-info">
+     ${isEd?`<div class="nav-search-row"><input id="nav-rename-input" type="text" maxlength="80" value="${esc(f.name)}" placeholder="输入新名称"><button type="button" class="button primary small-button" data-nav-rename-save="${f.id}">保存名称</button><button type="button" class="button small-button" id="nav-rename-cancel">取消</button></div>`:`<span class="nav-item-title">${esc(f.name)} ${f.use_count?`<span class="ctrl-pill">已导航 ${fmt(f.use_count,0)} 次</span>`:''}</span>`}
+     <span class="nav-item-addr">${esc(f.address||f.name)} · ${esc(coordTxt)}</span>
+    </div>
+    <div class="nav-item-actions">
+     <button type="button" class="nav-star-btn ${f.is_favorite?'is-on':''}" data-nav-star="${f.id}" title="${f.is_favorite?'取消收藏':'加入收藏'}">${f.is_favorite?'★':'☆'}</button>
+     <button type="button" class="button primary small-button" data-nav-fav-send="${f.id}">${ctrlIco('nav','is-sm')} 发送导航</button>
+     <button type="button" class="button small-button" data-nav-edit="${f.id}">重命名</button>
+     <button type="button" class="button small-button" data-nav-del="${f.id}">删除</button>
+    </div>
+   </div>
+  </div>`;
+ }).join('');
+ const recsHtml=(state.navAiRecs||[]).map((r,idx)=>`<div class="nav-item"><div class="nav-item-top"><div class="nav-item-info"><span class="nav-item-title">${ctrlIco(r.source==='ai'?'bolt':'clock','is-sm')} ${esc(r.name)} ${r.distance_m!=null?`<span class="ctrl-pill">${esc(distText(r.distance_m))}</span>`:''}</span><span class="nav-item-addr">${esc(r.reason||'')} · ${esc(r.address||'')}</span></div><div class="nav-item-actions"><button type="button" class="button primary small-button" data-nav-rec-send="${idx}">${ctrlIco('nav','is-sm')} 发送导航</button><button type="button" class="button small-button" data-nav-rec-save="${idx}">☆ 收藏</button></div></div></div>`).join('');
+ const histHtml=hist.map(h=>`<tr><td>${esc(when(h.created_at,true))}</td><td>${esc(h.command==='share'?'地址分享导航':'GPS 坐标导航')}</td><td><code>${esc(JSON.stringify(h.params||{}))}</code></td><td><span class="ctrl-status-tag ${h.ok?'is-ok':'is-err'}">${ctrlIco(h.ok?'check':'x','is-sm')} ${h.ok?'已送达':'失败'} (${esc(String(h.status))})</span></td></tr>`).join('');
+ return `<div class="nav-shell">
+  <section class="panel nav-hero">
+   <div class="nav-card-head">
+    <div><h3>${ctrlIco('nav','is-sm')} 发送具体地点到车机导航</h3><p class="small muted">本页无需人脸验证；输入目的地关键词搜索精确定位，或直接把地址发送到车辆导航。</p></div>
+    <div class="ctrl-pills"><span class="ctrl-pill is-ok">${ctrlIco('check','is-sm')} 免人脸直达导航</span><span class="ctrl-pill">车况 · ${esc(stateNames[d.online_state]||d.online_state||'未知')}</span>${carC.lat?`<span class="ctrl-pill">车位 ${Number(carC.lat).toFixed(4)}, ${Number(carC.lon).toFixed(4)}</span>`:''}</div>
+   </div>
+   <form id="nav-search-form" class="nav-search-row">
+    <input id="nav-query-input" type="text" maxlength="120" value="${esc(state.navQuery||'')}" placeholder="输入具体地点或地址，例如：句容万达广场 / 南京南站" required>
+    <button type="submit" class="button primary" id="nav-resolve-btn" ${state.navResolving?'disabled':''}>${state.navResolving?`${ctrlIco('loader','is-sm ctrl-spin')} 检索中…`:`${ctrlIco('nav','is-sm')} 检索地点`}</button>
+    <button type="button" class="button small-button" id="nav-send-direct-btn">直接按文字发送车机</button>
+   </form>
+   ${candsHtml?`<div class="nav-list">${candsHtml}</div>`:''}
+  </section>
+  <div class="nav-columns">
+   <section class="panel nav-card">
+    <div class="nav-card-head">
+     <h3>★ 收藏与常用目的地</h3>
+     <div class="nav-item-actions">
+      <button type="button" class="button small-button ${state.navFilterFav?'is-active':''}" id="nav-filter-fav">${state.navFilterFav?'显示全部':'仅看收藏'}</button>
+      <button type="button" class="button primary small-button" id="nav-new-toggle">${state.navShowNew?'收起新建':'+ 新建目的地'}</button>
+     </div>
+    </div>
+    ${state.navShowNew?`<form id="nav-new-form" class="nav-new-form">
+     <div class="ctrl-form-row"><div class="ctrl-field"><label for="nav-new-name">目的地名称</label><input id="nav-new-name" name="name" maxlength="80" placeholder="例如：公司 / 父母家 / 常去超充" required></div><div class="ctrl-field"><label for="nav-new-addr">详细地址或关键词（将自动匹配坐标）</label><input id="nav-new-addr" name="address" maxlength="200" placeholder="输入地址或地标名"></div></div>
+     <div class="ctrl-form-row"><button type="submit" class="button primary small-button" id="nav-new-submit">保存并收藏</button><button type="button" class="button small-button" id="nav-new-cancel">取消</button></div>
+    </form>`:''}
+    <div class="nav-list">${favsHtml||'<p class="small muted">暂无收藏或保存的目的地，可以从上方搜索结果、右侧 AI 推荐或点击「+ 新建目的地」添加。</p>'}</div>
+   </section>
+   <section class="panel nav-card">
+    <div class="nav-card-head">
+     <div><h3>✦ AI 行程推荐目的地</h3><p class="small muted">${state.navAiMeta?.model?`由 ${esc(state.navAiMeta.model)} 结合历史行驶规律推荐`:'结合以往高频行程与当前时段推荐'}</p></div>
+     <button type="button" class="button small-button" id="nav-ai-refresh" ${state.navRecommending?'disabled':''}>${state.navRecommending?`${ctrlIco('loader','is-sm ctrl-spin')} 推荐中…`:`${ctrlIco('refresh','is-sm')} 刷新 AI 推荐`}</button>
+    </div>
+    <div class="nav-list">${recsHtml||(state.navRecommending?'<div class="loading-panel"><div class="loading-dot"></div>AI 正在分析历史行程目的地…</div>':'<p class="small muted">暂无足够历史行程用于推荐，可点击上方检索任意地点。</p>')}</div>
+   </section>
+  </div>
+  <section class="panel ctrl-history"><div class="panel-head"><div class="ctrl-card-title"><span class="ctrl-card-badge">${ctrlIco('clock')}</span><div><h3>导航发送记录</h3><p>保留最近 12 条快速导航下发状态</p></div></div></div><div class="table-wrap"><table><thead><tr><th>时间</th><th>方式</th><th>参数</th><th>结果</th></tr></thead><tbody>${histHtml||'<tr><td colspan="4" class="muted">暂无导航下发记录</td></tr>'}</tbody></table></div></section>
+ </div>`;
+}
+async function loadNavView(epoch,quiet=false){
+ $('#refresh-button').disabled=true;$('#refresh-status').textContent='正在加载快速导航…';
+ if(!quiet&&!state.navData)$('#view').innerHTML='<div class="loading-panel"><div class="loading-dot"></div>正在加载快速导航与推荐目的地…</div>';
+ try{
+  const data=await api('/api/nav/list?'+new URLSearchParams({car:String(state.car)}));
+  if(epoch!==state.epoch)return;
+  state.navData=data;
+  $('#view').innerHTML=renderNavView();
+  notify('');$('#refresh-status').textContent='检查于 '+when(new Date());
+  if(!state.navAiRecs.length&&!state.navRecommending){
+   loadNavRecommendations(epoch);
+  }
+ }catch(e){if(epoch===state.epoch){notify(e.message,true);$('#refresh-status').textContent='更新失败';}}
+ finally{if(epoch===state.epoch)$('#refresh-button').disabled=false;}
+}
+async function loadNavRecommendations(epoch){
+ state.navRecommending=true;
+ if(state.view==='nav')$('#view').innerHTML=renderNavView();
+ try{
+  const res=await api('/api/nav/recommend',{method:'POST',body:JSON.stringify({car:state.car})});
+  if(epoch!==state.epoch)return;
+  state.navAiRecs=res.recommendations||[];
+  state.navAiMeta={source:res.source,model:res.model};
+ }catch{}
+ finally{
+  state.navRecommending=false;
+  if(epoch===state.epoch&&state.view==='nav')$('#view').innerHTML=renderNavView();
+ }
+}
+async function sendNavToCar(dest){
+ const dlg=$('#detail-dialog'),eb=$('#detail-eyebrow'),ttl=$('#detail-title'),body=$('#detail-body');
+ const name=dest.name||dest.address||'目的地';
+ const startedAt=Date.now();
+ const busy={key:'nav',command:'navigation_gps_request',label:'发送车机导航',startedAt,stage:0,title:`正在发送导航至：${name}`,subtext:'如车辆处于休眠状态，将先自动唤醒再发送目的地到车机…',steps:['检查并唤醒车辆','发送目的地到车机','回执状态确认']};
+ const feed=[];
+ const nowT=()=>new Date().toTimeString().slice(0,8);
+ let modalClosed=false;
+ const paint=(phase,result=null)=>{
+  if(!dlg||modalClosed||!dlg.open)return;
+  const feedHtml=feed.length?`<div class="ctrl-modal-feed">${feed.map(it=>`<div class="ctrl-modal-feed-item"><span>${esc(it.text)}</span><time>${esc(it.ts)}</time></div>`).join('')}</div>`:'';
+  if(phase==='running'){
+   body.innerHTML=`<div class="ctrl-modal-shell"><div class="ctrl-modal-cmd"><span class="ctrl-modal-cmd-ico">${ctrlIco('nav')}</span><div class="ctrl-modal-cmd-meta"><strong>${esc(name)}</strong><small>${esc(dest.formatted_address||dest.address||'')}</small></div></div>${renderTaskBanner(busy)}${feedHtml}<div class="ctrl-confirm-actions"><button type="button" class="button small-button" id="ctrl-modal-close">后台继续</button></div></div>`;
+  }else{
+   const cls=result.ok?'is-ok':'is-err';
+   body.innerHTML=`<div class="ctrl-modal-shell"><div class="ctrl-result ${cls} task-flash"><div class="ctrl-result-head"><span class="ctrl-result-main">${ctrlIco(result.ok?'check':'x')} ${ctrlIco('nav','is-sm')} <strong>${esc(name)}</strong> · ${result.ok?'已发送至车机导航':'发送失败'}（${esc(String(result.status))}${result.autoWoke?' · 已自动唤醒':''}${result.reason?' · '+esc(result.reason):''}）</span><small>${esc(result.at)}</small></div></div>${feedHtml}<div class="ctrl-confirm-actions"><button type="button" class="button primary" id="ctrl-modal-close">完成关闭</button></div></div>`;
+  }
+  const cb=body.querySelector('#ctrl-modal-close');if(cb)cb.onclick=()=>{modalClosed=true;dlg.close();};
+ };
+ if(dlg){
+  stopFaceCamera();
+  eb.textContent='QUICK NAVIGATION';ttl.textContent=`发送导航至「${name}」`;
+  dlg.addEventListener('close',()=>{modalClosed=true;},{once:true});
+  dlg.showModal();
+ }
+ feed.push({text:`准备发送目的地「${name}」至车机…`,ts:nowT()});
+ startTaskTimer(startedAt);
+ paint('running');
+ let ok=false,status=0,reason='',autoWoke=false;
+ try{
+  busy.stage=1;paint('running');
+  const res=await api('/api/nav/send',{method:'POST',body:JSON.stringify({car:state.car,fav_id:dest.id||null,name,address:dest.formatted_address||dest.address||name,lat:dest.lat,lon:dest.lon,prefer_address:!!dest.prefer_address})});
+  ok=!!res.ok;status=res.status||200;reason=res.reason||res.message||'';autoWoke=!!res.auto_woke;
+  busy.stage=2;
+  feed.push({text:ok?`车机网关已确认接收导航目的地（HTTP ${status}${autoWoke?' · 已自动唤醒':''}）`:`发送未成功（HTTP ${status}${reason?' · '+reason:''}）`,ts:nowT()});
+ }catch(err){
+  ok=false;status=0;reason=err.message||'发送导航失败';
+  feed.push({text:`请求失败：${reason}`,ts:nowT()});
+ }
+ stopTaskTimer();
+ if(dlg&&!modalClosed&&dlg.open){
+  ttl.textContent=ok?`已发送「${name}」到车机`:`导航发送未成功`;
+  paint('done',{ok,status,reason,autoWoke,at:when(new Date(),true)});
+ }
+ toast(ok?`已发送「${name}」到车机导航`:`发送失败：${reason}`);
+ if(state.view==='nav')loadNavView(state.epoch,true);
 }
 const autoExamples=[
  '工作日时，如果汽车停在恒大御景居，并且外面气温很低，则早上7点45开启空调加热到21摄氏度',
@@ -2863,36 +3367,51 @@ function defaultAutoDraft(){
   actions:[{command:'auto_conditioning_start',params:{}}]
  };
 }
-function ensureControlUnlockModal(){
+async function ensureControlUnlockModal(){
+ stopFaceCamera();
  const dlg=$('#detail-dialog'),eb=$('#detail-eyebrow'),ttl=$('#detail-title'),body=$('#detail-body');
- if(!dlg)return Promise.resolve(false);
+ if(!dlg)return false;
+ let fs={enrolled_count:0,profiles:[]};
+ try{fs=await api('/api/control/face/status');}catch{}
+ faceUi.enrolledCount=fs.enrolled_count||0;faceUi.profiles=fs.profiles||[];
  return new Promise(resolve=>{
-  eb.textContent='CONTROL AUTHORIZATION';ttl.textContent='启用或执行规则需验证控制密码';
-  body.innerHTML=`<form id="auto-unlock-modal-form" class="ctrl-confirm-box"><p>为防止误触发实车操作，激活或运行自动化规则前请输入控制密码解锁。</p><input id="auto-unlock-pwd" type="password" inputmode="numeric" autocomplete="off" placeholder="请输入控制密码" style="width:100%;padding:11px 13px;border-radius:10px;border:1px solid #353b47;background:#0e1116;color:#f8fafc;font-size:15px" required><p id="auto-unlock-err" class="error-text" role="alert"></p><div class="ctrl-confirm-actions"><button type="button" class="button small-button" id="auto-unlock-cancel">取消</button><button type="submit" class="button primary" id="auto-unlock-submit">验证并继续</button></div></form>`;
-  const done=ans=>{cleanup();dlg.close();resolve(ans);};
-  const onCancel=()=>done(false),onClose=()=>{cleanup();resolve(false);};
-  const onSubmit=async e=>{
-   e.preventDefault();
-   const err=body.querySelector('#auto-unlock-err'),btn=body.querySelector('#auto-unlock-submit'),pwd=body.querySelector('#auto-unlock-pwd')?.value||'';
-   if(err)err.textContent='';if(btn)btn.disabled=true;
-   try{
-    await api('/api/control/unlock',{method:'POST',body:JSON.stringify({password:pwd})});
-    state.controlUnlocked=true;
-    if(state.autoData){state.autoData.unlocked=true;state.autoData.control_unlocked=true;}
-    done(true);
-   }catch(ex){
-    if(err)err.textContent=ex.message||'控制密码不正确';
-   }finally{if(btn)btn.disabled=false;}
+  let settled=false;
+  const finish=ans=>{if(settled)return;settled=true;stopFaceCamera();body.onclick=null;body.onsubmit=null;dlg.removeEventListener('close',onClose);dlg.close();resolve(ans);};
+  const onClose=()=>{if(!settled){settled=true;stopFaceCamera();body.onclick=null;body.onsubmit=null;resolve(false);}};
+  eb.textContent='FACE AUTHORIZATION';ttl.textContent='需要通过人脸识别解锁';
+  const drawBody=()=>{
+   const hasFace=faceUi.enrolledCount>0&&!faceUi.enrollToken;
+   body.innerHTML=`<div class="ctrl-confirm-box">${hasFace?`<p>为防止误触发实车操作，请先通过人脸识别解锁自动化与控车权限。</p><div class="face-stage" id="face-stage"><video id="face-video" autoplay muted playsinline></video><canvas id="face-overlay"></canvas><div class="face-ring"></div><div class="face-stage-idle">${ctrlIco('faceId','is-lg')}<span>请点击开启摄像头完成人脸识别</span></div></div><div class="face-status-pill" id="face-status-text">点击下方按钮进行人脸识别</div><div class="ctrl-confirm-actions"><button type="button" class="button small-button" id="face-modal-cancel">取消</button><button type="button" class="button primary" id="face-modal-verify">${ctrlIco('faceId','is-sm')} 开始人脸识别</button></div>`:(faceUi.enrollToken?renderFaceManageBlock(faceUi.profiles):`<form id="face-modal-enroll-auth" class="ctrl-lock-form"><p class="small muted">尚未录入人脸，请先输入控制密码验证后再录入本人人脸。</p><label for="face-modal-pwd">控制密码</label><input id="face-modal-pwd" type="password" inputmode="numeric" autocomplete="off" placeholder="请输入控制密码" required><p id="face-modal-err" class="error-text" role="alert"></p><div class="ctrl-confirm-actions"><button type="button" class="button small-button" id="face-modal-cancel">取消</button><button type="submit" class="button primary">验证密码并录入人脸</button></div></form>`)}</div>`;
+   if(faceUi.enrollToken){const vb=body.querySelector('#face-tab-verify');if(vb)vb.hidden=true;}
   };
-  function cleanup(){
-   body.querySelector('#auto-unlock-cancel')?.removeEventListener('click',onCancel);
-   body.querySelector('#auto-unlock-modal-form')?.removeEventListener('submit',onSubmit);
-   dlg.removeEventListener('close',onClose);
-  }
-  body.querySelector('#auto-unlock-cancel').addEventListener('click',onCancel);
-  body.querySelector('#auto-unlock-modal-form').addEventListener('submit',onSubmit);
+  drawBody();
   dlg.addEventListener('close',onClose);
   dlg.showModal();
+  if(faceUi.enrolledCount>0&&!faceUi.enrollToken){
+   startFaceVerify(body,()=>{if(state.autoData){state.autoData.unlocked=true;state.autoData.control_unlocked=true;}finish(true);});
+  }
+  body.onclick=async e=>{
+   if(e.target.closest('#face-modal-cancel')){finish(false);return;}
+   if(e.target.closest('#face-modal-verify')){
+    await startFaceVerify(body,()=>{if(state.autoData){state.autoData.unlocked=true;state.autoData.control_unlocked=true;}finish(true);});
+    return;
+   }
+   if(e.target.closest('#face-enroll-start')){
+    await startFaceEnroll(body,()=>{if(state.autoData){state.autoData.unlocked=true;state.autoData.control_unlocked=true;}finish(true);});
+    return;
+   }
+  };
+  body.onsubmit=async e=>{
+   if(e.target.id!=='face-modal-enroll-auth')return;
+   e.preventDefault();
+   const pwd=body.querySelector('#face-modal-pwd')?.value||'',err=body.querySelector('#face-modal-err');
+   if(err)err.textContent='';
+   try{
+    const res=await api('/api/control/face/enroll-auth',{method:'POST',body:JSON.stringify({password:pwd})});
+    faceUi.enrollToken=res.enroll_token||'';
+    drawBody();
+   }catch(ex){if(err)err.textContent=ex.message||'控制密码不正确';}
+  };
  });
 }
 function autoCondLabel(c){
@@ -3004,7 +3523,7 @@ function renderAutomationStudio(){
 }
 function renderAutomationView(){
  const d=state.autoData;
- if(!d||!d.unlocked)return renderControlLocked('自动化控制中心已锁定','自动化规则可直接触发控车指令，进入、设计或管理自动化规则前请先验证控制密码。','验证并进入自动化中心','automation');
+ if(!d||!d.unlocked)return renderControlLocked('自动化控制中心已锁定','自动化规则可直接触发控车指令，进入、设计或管理自动化规则前请先完成人脸识别。','开始人脸识别解锁','automation');
  const snap=d.snapshot||{},ntfy=d.ntfy||{ntfy_enabled:true,ntfy_url:'http://64.204.27.192/locrianfifth'},atask=state.autoTask,ares=state.autoTaskResult;
  const statusText={active:'运行中',draft_review:'待人工复核',paused:'已暂停'};
  const isAutoBusy=(kind,id=null)=>atask&&atask.kind===kind&&(id==null||Number(atask.id)===Number(id));
@@ -3042,6 +3561,7 @@ function renderAutomationView(){
      <span class="ctrl-pill">车外 ${fmt(snap.outside_temp)}°C</span>
      <span class="ctrl-pill">车内 ${fmt(snap.inside_temp)}°C</span>
      <span class="ctrl-pill">电量 ${fmt(snap.battery_level,0)}%</span>
+     <button type="button" class="button small-button" id="auto-face-manage">${ctrlIco('faceId','is-sm')} 人脸管理</button>
      <button type="button" class="button small-button" id="auto-lock-now">立即锁定</button>
     </div>
    </div>
@@ -3083,13 +3603,17 @@ async function loadAutomationView(epoch,quiet=false){
   state.autoData=data;state.controlUnlocked=!!data.unlocked;
   $('#view').innerHTML=renderAutomationView();
   notify('');$('#refresh-status').textContent='检查于 '+when(new Date());
+  if(!data.unlocked&&(data.face_enrolled_count||0)>0&&!faceUi.enrollToken&&faceUi.tab!=='manage'&&faceUi.autoStartedView!=='automation:'+epoch){
+   faceUi.autoStartedView='automation:'+epoch;
+   startFaceVerify($('#view'),()=>loadAutomationView(state.epoch,false));
+  }
  }catch(e){if(epoch===state.epoch){notify(e.message,true);$('#refresh-status').textContent='更新失败';}}
  finally{if(epoch===state.epoch)$('#refresh-button').disabled=false;}
 }
 function handleAutoError(err){
- if(String(err?.message||'').includes('控制密码')){
+ if(/控制密码|人脸识别/i.test(String(err?.message||''))){
   state.controlUnlocked=false;state.autoData={unlocked:false};
-  if(state.view==='automation')$('#view').innerHTML=renderAutomationView();
+  if(state.view==='automation')loadAutomationView(state.epoch,true);
  }
  toast(err?.message||'操作失败');
 }
@@ -3286,11 +3810,41 @@ document.addEventListener('click',async e=>{
    }catch(err){toast(err.message||'核对回传失败');}
   });return;
  }
- if(e.target.closest('#ctrl-lock-now')||e.target.closest('#auto-lock-now')){
-  api('/api/control/lock',{method:'POST',body:'{}'}).then(()=>{
-   state.controlUnlocked=false;state.controlData={unlocked:false};state.autoData={unlocked:false};
-   state.autoDraft=null;state.autoDraftId=null;state.autoDryRun=null;state.controlLastResult=null;
+ if(e.target.closest('#ctrl-face-manage')||e.target.closest('#auto-face-manage')){openFaceManageModal();return;}
+ if(e.target.closest('#face-verify-start')&&!e.target.closest('#detail-dialog')){
+  startFaceVerify($('#view'),()=>state.view==='automation'?loadAutomationView(state.epoch,false):loadControlView(state.epoch,false));return;
+ }
+ if(e.target.closest('#face-enroll-start')&&!e.target.closest('#detail-dialog')){
+  startFaceEnroll($('#view'),()=>state.view==='automation'?loadAutomationView(state.epoch,false):loadControlView(state.epoch,false));return;
+ }
+ if(e.target.closest('#face-tab-manage')&&!e.target.closest('#detail-dialog')){
+  stopFaceCamera();faceUi.tab='manage';
+  $('#view').innerHTML=state.view==='automation'?renderAutomationView():renderControlView();return;
+ }
+ if(e.target.closest('#face-tab-verify')&&!e.target.closest('#detail-dialog')){
+  stopFaceCamera();faceUi.tab='verify';faceUi.enrollToken='';
+  $('#view').innerHTML=state.view==='automation'?renderAutomationView():renderControlView();return;
+ }
+ const delFace=e.target.closest('[data-face-del]');
+ if(delFace&&!e.target.closest('#detail-dialog')){
+  const id=Number(delFace.dataset.faceDel);
+  try{
+   const res=await api('/api/control/face/delete',{method:'POST',body:JSON.stringify({id,enroll_token:faceUi.enrollToken})});
+   faceUi.enrolledCount=res.enrolled_count||0;faceUi.profiles=res.profiles||[];
+   if(state.controlData){state.controlData.face_enrolled_count=faceUi.enrolledCount;state.controlData.face_profiles=faceUi.profiles;}
+   if(state.autoData){state.autoData.face_enrolled_count=faceUi.enrolledCount;state.autoData.face_profiles=faceUi.profiles;}
+   toast('已删除该人脸档案');
    $('#view').innerHTML=state.view==='automation'?renderAutomationView():renderControlView();
+  }catch(err){toast(err.message||'删除失败');}
+  return;
+ }
+ if(e.target.closest('#ctrl-lock-now')||e.target.closest('#auto-lock-now')){
+  stopFaceCamera();faceUi.enrollToken='';faceUi.tab='auto';faceUi.autoStartedView='';
+  api('/api/control/lock',{method:'POST',body:'{}'}).then(()=>{
+   state.controlUnlocked=false;state.controlData={unlocked:false,face_enrolled_count:faceUi.enrolledCount,face_profiles:faceUi.profiles};state.autoData={unlocked:false,face_enrolled_count:faceUi.enrolledCount,face_profiles:faceUi.profiles};
+   state.autoDraft=null;state.autoDraftId=null;state.autoDryRun=null;state.controlLastResult=null;
+   if(state.view==='automation')loadAutomationView(state.epoch,true);
+   else loadControlView(state.epoch,true);
    toast('控制中心已锁定');
   }).catch(err=>toast(err.message));return;
  }
@@ -3498,7 +4052,7 @@ document.addEventListener('click',async e=>{
     $('#view').innerHTML=renderAutomationView();toast('ntfy 通知配置已保存');
    }).catch(handleAutoError));return;
   }
-  if(e.target.closest('#auto-ntfy-test')){
+ if(e.target.closest('#auto-ntfy-test')){
    const ntfy_url=($('#auto-ntfy-url')?.value||'').trim();
    state.autoNtfyTesting=true;$('#view').innerHTML=renderAutomationView();
    api('/api/automation/notify-test',{method:'POST',body:JSON.stringify({car:state.car,ntfy_url})}).then(res=>{
@@ -3510,8 +4064,60 @@ document.addEventListener('click',async e=>{
    }).finally(()=>{state.autoNtfyTesting=false;if(state.view==='automation')$('#view').innerHTML=renderAutomationView();});return;
   }
  }
+ if(state.view==='nav'){
+  if(e.target.closest('#nav-send-direct-btn')){
+   const q=($('#nav-query-input')?.value||'').trim();
+   if(!q){toast('请先输入具体地点或地址');return;}
+   sendNavToCar({name:q,address:q,prefer_address:true});return;
+  }
+  if(e.target.closest('#nav-filter-fav')){state.navFilterFav=!state.navFilterFav;$('#view').innerHTML=renderNavView();return;}
+  if(e.target.closest('#nav-new-toggle')){state.navShowNew=!state.navShowNew;$('#view').innerHTML=renderNavView();return;}
+  if(e.target.closest('#nav-new-cancel')){state.navShowNew=false;$('#view').innerHTML=renderNavView();return;}
+  if(e.target.closest('#nav-ai-refresh')){loadNavRecommendations(state.epoch);return;}
+  const cs=e.target.closest('[data-nav-cand-send]');
+  if(cs){const c=state.navCandidates[Number(cs.dataset.navCandSend)];if(c)sendNavToCar(c);return;}
+  const cfv=e.target.closest('[data-nav-cand-save]');
+  if(cfv){
+   const c=state.navCandidates[Number(cfv.dataset.navCandSave)];
+   if(c)api('/api/nav/save',{method:'POST',body:JSON.stringify({car:state.car,name:c.name,address:c.formatted_address||c.address||c.name,lat:c.lat,lon:c.lon,source:c.source||'amap',is_favorite:true})}).then(res=>{if(state.navData)state.navData.favorites=res.favorites;toast(`已收藏「${c.name}」`);$('#view').innerHTML=renderNavView();}).catch(err=>toast(err.message));
+   return;
+  }
+  const rs=e.target.closest('[data-nav-rec-send]');
+  if(rs){const r=state.navAiRecs[Number(rs.dataset.navRecSend)];if(r)sendNavToCar(r);return;}
+  const rfv=e.target.closest('[data-nav-rec-save]');
+  if(rfv){
+   const r=state.navAiRecs[Number(rfv.dataset.navRecSave)];
+   if(r)api('/api/nav/save',{method:'POST',body:JSON.stringify({car:state.car,name:r.name,address:r.address||r.name,lat:r.lat,lon:r.lon,source:r.source||'ai',is_favorite:true})}).then(res=>{if(state.navData)state.navData.favorites=res.favorites;toast(`已收藏「${r.name}」`);$('#view').innerHTML=renderNavView();}).catch(err=>toast(err.message));
+   return;
+  }
+  const fs=e.target.closest('[data-nav-fav-send]');
+  if(fs){const f=(state.navData?.favorites||[]).find(x=>x.id===Number(fs.dataset.navFavSend));if(f)sendNavToCar(f);return;}
+  const star=e.target.closest('[data-nav-star]');
+  if(star){
+   const f=(state.navData?.favorites||[]).find(x=>x.id===Number(star.dataset.navStar));
+   if(f)api('/api/nav/save',{method:'POST',body:JSON.stringify({car:state.car,id:f.id,is_favorite:!f.is_favorite})}).then(res=>{if(state.navData)state.navData.favorites=res.favorites;toast(f.is_favorite?'已取消收藏':'已加入收藏');$('#view').innerHTML=renderNavView();}).catch(err=>toast(err.message));
+   return;
+  }
+  const ed=e.target.closest('[data-nav-edit]');
+  if(ed){state.navEditingId=Number(ed.dataset.navEdit);$('#view').innerHTML=renderNavView();$('#nav-rename-input')?.focus();return;}
+  if(e.target.closest('#nav-rename-cancel')){state.navEditingId=null;$('#view').innerHTML=renderNavView();return;}
+  const rsv=e.target.closest('[data-nav-rename-save]');
+  if(rsv){
+   const id=Number(rsv.dataset.navRenameSave),name=($('#nav-rename-input')?.value||'').trim();
+   if(!name){toast('请输入新名称');return;}
+   api('/api/nav/save',{method:'POST',body:JSON.stringify({car:state.car,id,name})}).then(res=>{state.navEditingId=null;if(state.navData)state.navData.favorites=res.favorites;toast('已更新目的地名称');$('#view').innerHTML=renderNavView();}).catch(err=>toast(err.message));
+   return;
+  }
+  const dl=e.target.closest('[data-nav-del]');
+  if(dl){
+   const id=Number(dl.dataset.navDel);
+   api('/api/nav/delete',{method:'POST',body:JSON.stringify({car:state.car,id})}).then(res=>{if(state.navData)state.navData.favorites=res.favorites;toast('已删除该目的地');$('#view').innerHTML=renderNavView();}).catch(err=>toast(err.message));
+   return;
+  }
+ }
 });
 document.addEventListener('input',e=>{
+ if(e.target.id==='nav-query-input'){state.navQuery=e.target.value;return;}
  if(e.target.id==='replay-slider'){seekDriveReplay(Number(e.target.value));return;}
  if(state.view==='automation'&&state.autoDraft){
   const d=state.autoDraft;
@@ -3563,17 +4169,54 @@ document.addEventListener('change',e=>{
   }
  }
 });
-document.addEventListener('submit',e=>{
+document.addEventListener('submit',async e=>{
  if(e.target.id==='chat-form'){e.preventDefault();sendChat($('#chat-input')?.value);return;}
- if(e.target.id==='control-unlock-form'){
+ if(e.target.id==='nav-search-form'){
+  e.preventDefault();
+  const q=($('#nav-query-input')?.value||'').trim();
+  if(!q){toast('请先输入具体地点或地址');return;}
+  state.navQuery=q;state.navResolving=true;$('#view').innerHTML=renderNavView();
+  try{
+   const res=await api('/api/nav/resolve',{method:'POST',body:JSON.stringify({car:state.car,query:q})});
+   state.navCandidates=res.candidates||[];
+   if(!state.navCandidates.length)toast('未检索到精确POI，可直接点击「直接按文字发送车机」');
+  }catch(err){toast(err.message||'检索地点失败');}
+  finally{state.navResolving=false;if(state.view==='nav')$('#view').innerHTML=renderNavView();}
+  return;
+ }
+ if(e.target.id==='nav-new-form'){
+  e.preventDefault();
+  const name=($('#nav-new-name')?.value||'').trim(),addr=($('#nav-new-addr')?.value||'').trim();
+  if(!name){toast('请输入目的地名称');return;}
+  const btn=$('#nav-new-submit');
+  await withBtnBusy(btn,`${ctrlIco('loader','is-sm ctrl-spin')} 保存中…`,async()=>{
+   let lat=null,lon=null,fullAddr=addr||name,src='manual';
+   try{
+    const r=await api('/api/nav/resolve',{method:'POST',body:JSON.stringify({car:state.car,query:addr||name})});
+    const hit=(r.candidates||[])[0];
+    if(hit){lat=hit.lat;lon=hit.lon;fullAddr=hit.formatted_address||hit.address||fullAddr;src=hit.source||'amap';}
+   }catch{}
+   const res=await api('/api/nav/save',{method:'POST',body:JSON.stringify({car:state.car,name,address:fullAddr,lat,lon,source:src,is_favorite:true})});
+   if(state.navData)state.navData.favorites=res.favorites;
+   state.navShowNew=false;toast(`已新建并收藏「${name}」`);
+   if(state.view==='nav')$('#view').innerHTML=renderNavView();
+  });
+  return;
+ }
+ if(e.target.id==='face-enroll-auth-form'){
   e.preventDefault();
   const inp=$('#control-password'),err=$('#control-unlock-error'),btn=$('#control-unlock-btn');
   if(err)err.textContent='';if(btn)btn.disabled=true;
-  api('/api/control/unlock',{method:'POST',body:JSON.stringify({password:inp?.value||''})}).then(()=>{
+  api('/api/control/face/enroll-auth',{method:'POST',body:JSON.stringify({password:inp?.value||''})}).then(async res=>{
    if(inp)inp.value='';
-   state.controlUnlocked=true;
-   if(state.view==='automation')loadAutomationView(state.epoch,false);
-   else loadControlView(state.epoch,false);
+   faceUi.enrollToken=res.enroll_token||'';faceUi.tab='enroll';
+   try{
+    const st=await api('/api/control/face/status');
+    faceUi.enrolledCount=st.enrolled_count||0;faceUi.profiles=st.profiles||[];
+    if(state.controlData){state.controlData.face_enrolled_count=faceUi.enrolledCount;state.controlData.face_profiles=faceUi.profiles;}
+    if(state.autoData){state.autoData.face_enrolled_count=faceUi.enrolledCount;state.autoData.face_profiles=faceUi.profiles;}
+   }catch{}
+   $('#view').innerHTML=state.view==='automation'?renderAutomationView():renderControlView();
   }).catch(ex=>{
    if(err)err.textContent=ex.message||'控制密码不正确';
   }).finally(()=>{if(btn)btn.disabled=false;});
